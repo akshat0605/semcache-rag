@@ -23,7 +23,7 @@ from app.db import AsyncSessionLocal, DocumentChunk, init_db
 from app.ingestion import parse_and_embed_pdf
 from app.llm import generate_answer
 from app.retrieval import _encode_query, retrieve_chunks
-
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -135,7 +135,12 @@ async def ingest_pdf(
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
     try:
-        file_bytes = await file.read()
+        file_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="PDF exceeds the 10 MB size limit.",
+            )
         records = await asyncio.to_thread(parse_and_embed_pdf, file_bytes)
         if not records:
             raise HTTPException(status_code=400, detail="No extractable text found in PDF.")
