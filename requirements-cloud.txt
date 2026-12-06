@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic-settings
+sqlalchemy[asyncio]
+asyncpg
+pgvector
+redis
+rank-bm25
+pypdf
+httpx
+numpy

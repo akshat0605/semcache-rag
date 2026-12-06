@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>semcache-rag</title>
+  <style>
+    :root {
+      --bg: #0a0a0b;
+      --surface: #111113;
+      --surface-2: #18181b;
+      --border: #26262a;
+      --border-strong: #3a3a40;
+      --text: #f4f4f5;
+      --muted: #8b8b94;
+      --dim: #5c5c64;
+      --hit: #22c55e;
+      --miss: #eab308;
+      --err: #ef4444;
+      --mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top bar */
+    header {
+      height: 52px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: var(--bg);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--dim);
+      display: inline-block;
+    }
+    .dot.ok { background: var(--hit); }
+    .dot.err { background: var(--err); }
+
+    .telemetry {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      overflow-x: auto;
+    }
+    .telemetry b { color: var(--text); font-weight: 500; }
+    .telemetry .v-hit { color: var(--hit); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-family: var(--sans);
+      text-decoration: none;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .btn-ghost:hover { border-color: var(--border-strong); color: var(--text); }
+
+    .btn-primary {
+      background: var(--text);
+      color: #09090b;
+      border: 1px solid var(--text);
+      border-radius: 6px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Main workspace */
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      min-height: calc(100vh - 52px);
+    }
+
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { border-right: none; border-bottom: 1px solid var(--border); }
+      .telemetry { display: none; }
+    }
+
+    /* Left Sidebar */
+    aside {
+      border-right: 1px solid var(--border);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      background: var(--surface);
+    }
+
+    .section-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--dim);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    input[type="text"], select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: var(--sans);
+      outline: none;
+    }
+    input[type="text"]:focus, select:focus { border-color: var(--border-strong); }
+
+    .tenant-row { display: flex; gap: 6px; }
+    .tenant-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .pill.active {
+      border-color: var(--text);
+      color: var(--text);
+    }
+
+    /* Dropzone */
+    .upload-box {
+      border: 1px dashed var(--border-strong);
+      border-radius: 6px;
+      padding: 14px 12px;
+      text-align: center;
+      background: var(--bg);
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .upload-box:hover { border-color: var(--muted); }
+    .upload-box input { display: none; }
+    .upload-title { font-size: 13px; color: var(--text); }
+    .upload-sub { font-size: 11px; color: var(--muted); margin-top: 2px; font-family: var(--mono); }
+
+    .upload-status {
+      font-family: var(--mono);
+      font-size: 11px;
+      margin-top: 8px;
+      color: var(--muted);
+      min-height: 16px;
+    }
+
+    /* Document list */
+    .doc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .doc-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .doc-meta { min-width: 0; }
+    .doc-name {
+      font-size: 12px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .doc-stats {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--dim);
+    }
+    .doc-del {
+      background: none;
+      border: none;
+      color: var(--dim);
+      cursor: pointer;
+      font-size: 15px;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+    .doc-del:hover { color: var(--err); background: var(--surface-2); }
+
+    .empty-docs {
+      font-size: 12px;
+      color: var(--dim);
+      padding: 10px 0;
+    }
+
+    .control-grid {
+      display: grid;
+      grid-template-columns: 1fr 78px;
+      gap: 8px;
+    }
+    .field-label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    /* Right Main Panel */
+    main {
+      display: flex;
+      flex-direction: column;
+      max-width: 900px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 24px 28px;
+      gap: 20px;
+    }
+
+    .query-bar {
+      display: flex;
+      gap: 8px;
+    }
+    .query-bar input {
+      flex: 1;
+      padding: 10px 12px;
+      font-size: 14px;
+      background: var(--surface);
+    }
+
+    .feed {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .empty-state {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 36px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .empty-state code {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text);
+      background: var(--surface-2);
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+
+    /* Result Entry */
+    .entry {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .entry-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .entry-q {
+      font-weight: 500;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .tag.hit { border-color: rgba(34, 197, 94, 0.4); color: var(--hit); }
+    .tag.miss { border-color: rgba(234, 179, 8, 0.35); color: var(--miss); }
+
+    .entry-sub {
+      padding: 8px 16px 0;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .entry-body {
+      padding: 14px 16px;
+      font-size: 14px;
+      color: #d4d4d8;
+      white-space: pre-wrap;
+      line-height: 1.65;
+    }
+
+    .entry-foot {
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      background: var(--bg);
+    }
+
+    .cite {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      padding: 2px 7px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+
+    .chunk-list {
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .chunk-box {
+      padding: 10px 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .chunk-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 5px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .chunk-text {
+      font-size: 13px;
+      color: #d4d4d8;
+      line-height: 1.55;
+    }
+
+    .err-banner {
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      background: rgba(239, 68, 68, 0.08);
+      color: #fca5a5;
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span id="status-dot" class="dot"></span>
+      <span>semcache-rag</span>
+    </div>
+
+    <div class="telemetry">
+      <span>queries <b id="m-total">0</b></span>
+      <span>hit_rate <b id="m-hitrate" class="v-hit">0%</b></span>
+      <span>hit <b id="m-hitlat">0ms</b></span>
+      <span>miss <b id="m-misslat">0ms</b></span>
+      <span>saved <b id="m-tokens">0</b> tok</span>
+    </div>
+
+    <div class="header-actions">
+      <a class="btn-ghost" href="/docs" target="_blank">/docs</a>
+      <button class="btn-ghost" onclick="clearCache()">Clear Cache</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <!-- Namespace -->
+      <div>
+        <div class="section-label"><span>Namespace</span></div>
+        <div class="tenant-row">
+          <input id="tenant-input" type="text" value="default" placeholder="e.g. notes, resume" />
+          <button class="btn-ghost" type="button" onclick="applyTenant()">Switch</button>
+        </div>
+        <div id="tenant-pills" class="tenant-pills"></div>
+      </div>
+
+      <!-- Indexed Documents -->
+      <div>
+        <div class="section-label">
+          <span>Indexed PDFs</span>
+          <span id="doc-count">0</span>
+        </div>
+        <div id="doc-list" class="doc-list">
+          <div class="empty-docs">Loading documents...</div>
+        </div>
+      </div>
+
+      <!-- Upload PDF -->
+      <div>
+        <div class="section-label"><span>Add Document</span></div>
+        <label class="upload-box" id="dropzone">
+          <input id="pdf-file" type="file" accept=".pdf" />
+          <div class="upload-title" id="upload-label">Click or drop a PDF here</div>
+          <div class="upload-sub">Chunks &amp; embeds into current namespace</div>
+        </label>
+        <div id="upload-status" class="upload-status"></div>
+      </div>
+
+      <!-- Retrieval Controls -->
+      <div>
+        <div class="section-label"><span>Query Pipeline</span></div>
+        <div class="control-grid">
+          <div>
+            <label class="field-label" for="mode-select">Mode</label>
+            <select id="mode-select">
+              <option value="rag">RAG + Cache</option>
+              <option value="hybrid">Hybrid Search</option>
+              <option value="vector">Vector Only</option>
+              <option value="bm25">BM25 Only</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="topk-input">Top-K</label>
+            <select id="topk-input">
+              <option value="3">3</option>
+              <option value="4" selected>4</option>
+              <option value="5">5</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <form id="query-form" class="query-bar">
+        <input id="question-input" type="text" required autocomplete="off" placeholder="Ask anything across the indexed PDFs in this namespace..." />
+        <button id="ask-btn" class="btn-primary" type="submit">Query</button>
+      </form>
+
+      <div id="results-feed" class="feed">
+        <div class="empty-state">
+          Upload any PDF on the left (or switch to a new namespace like <code>resume</code> or <code>notes</code>) and ask a question above.<br /><br />
+          Ask the same question again in different words to observe a Redis semantic cache hit.
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[m]));
+
+    let currentTenant = "default";
+
+    async function refreshStatus() {
+      const dot = document.getElementById("status-dot");
+      try {
+        const [hRes, mRes] = await Promise.all([fetch("/health"), fetch("/metrics")]);
+        const health = await hRes.json();
+        dot.className = health.status === "ok" ? "dot ok" : "dot err";
+
+        const m = await mRes.json();
+        document.getElementById("m-total").textContent = m.total_queries ?? 0;
+        document.getElementById("m-hitrate").textContent = `${m.cache_hit_rate_pct ?? 0}%`;
+        document.getElementById("m-hitlat").textContent = `${m.avg_hit_latency_ms ?? 0}ms`;
+        document.getElementById("m-misslat").textContent = `${m.avg_miss_latency_ms ?? 0}ms`;
+        document.getElementById("m-tokens").textContent = (m.estimated_tokens_saved ?? 0).toLocaleString();
+      } catch {
+        dot.className = "dot err";
+      }
+    }
+
+    async function loadDocuments() {
+      const listEl = document.getElementById("doc-list");
+      const countEl = document.getElementById("doc-count");
+      const pillsEl = document.getElementById("tenant-pills");
+
+      try {
+        const res = await fetch(`/documents?tenant_id=${encodeURIComponent(currentTenant)}`);
+        const data = await res.json();
+
+        pillsEl.innerHTML = (data.tenants || ["default"]).map((t) => `
+          <button type="button" class="pill ${t === currentTenant ? "active" : ""}" onclick="selectTenant('${esc(t)}')">${esc(t)}</button>
+        `).join("");
+
+        const docs = data.documents || [];
+        countEl.textContent = docs.length;
+
+        if (!docs.length) {
+          listEl.innerHTML = `<div class="empty-docs">No PDFs in "${esc(currentTenant)}" yet.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = docs.map((d) => `
+          <div class="doc-item">
+            <div class="doc-meta">
+              <div class="doc-name" title="${esc(d.doc_name)}">${esc(d.doc_name)}</div>
+              <div class="doc-stats">${d.pages} pages &middot; ${d.chunks} chunks</div>
+            </div>
+            <button class="doc-del" title="Remove document" onclick="deleteDoc('${encodeURIComponent(d.doc_name)}')">&times;</button>
+          </div>
+        `).join("");
+      } catch {
+        listEl.innerHTML = `<div class="empty-docs">Failed to load documents.</div>`;
+      }
+    }
+
+    function selectTenant(name) {
+      currentTenant = name;
+      document.getElementById("tenant-input").value = name;
+      loadDocuments();
+    }
+
+    function applyTenant() {
+      const val = document.getElementById("tenant-input").value.trim().replace(/[^a-zA-Z0-9_-]/g, "") || "default";
+      selectTenant(val);
+    }
+
+    async function deleteDoc(encodedName) {
+      const name = decodeURIComponent(encodedName);
+      await fetch(`/documents/${encodedName}?tenant_id=${encodeURIComponent(currentTenant)}`, { method: "DELETE" });
+      await Promise.all([loadDocuments(), refreshStatus()]);
+    }
+
+    async function clearCache() {
+      await fetch("/cache/clear", { method: "POST" });
+      await refreshStatus();
+    }
+
+    async function uploadPdfFile(file) {
+      if (!file) return;
+      const statusEl = document.getElementById("upload-status");
+      const labelEl = document.getElementById("upload-label");
+
+      applyTenant();
+      labelEl.textContent = `Indexing ${file.name}...`;
+      statusEl.textContent = "Chunking & generating embeddings...";
+
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("tenant_id", currentTenant);
+
+      try {
+        const res = await fetch("/ingest", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Upload failed");
+        statusEl.textContent = `Indexed ${data.chunks_stored} chunks into "${data.tenant_id}"`;
+        await loadDocuments();
+      } catch (err) {
+        statusEl.textContent = `Error: ${err.message}`;
+      } finally {
+        labelEl.textContent = "Click or drop a PDF here";
+        document.getElementById("pdf-file").value = "";
+      }
+    }
+
+    document.getElementById("pdf-file").addEventListener("change", (e) => {
+      if (e.target.files.length) uploadPdfFile(e.target.files[0]);
+    });
+
+    const dropzone = document.getElementById("dropzone");
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.style.borderColor = "#f4f4f5"; });
+    dropzone.addEventListener("dragleave", () => { dropzone.style.borderColor = ""; });
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.style.borderColor = "";
+      if (e.dataTransfer.files.length) uploadPdfFile(e.dataTransfer.files[0]);
+    });
+
+    document.getElementById("query-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("question-input");
+      const question = input.value.trim();
+      if (!question) return;
+
+      applyTenant();
+      const mode = document.getElementById("mode-select").value;
+      const top_k = parseInt(document.getElementById("topk-input").value, 10);
+      const btn = document.getElementById("ask-btn");
+      const feed = document.getElementById("results-feed");
+
+      if (feed.querySelector(".empty-state")) feed.innerHTML = "";
+      btn.disabled = true;
+      btn.textContent = "...";
+
+      try {
+        const endpoint = mode === "rag" ? "/query" : "/search";
+        const body = mode === "rag"
+          ? { question, tenant_id: currentTenant, top_k }
+          : { question, tenant_id: currentTenant, top_k, mode };
+
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        if (mode === "rag") {
+          const isHit = data.cache_status === "SEMANTIC_HIT";
+          const tag = isHit
+            ? `<span class="tag hit">HIT &middot; ${data.latency_ms}ms &middot; sim ${data.similarity_score}</span>`
+            : `<span class="tag miss">MISS &middot; ${data.latency_ms}ms &middot; ${esc(data.llm_mode)}</span>`;
+
+          const sub = isHit
+            ? `<div class="entry-sub">matched: "${esc(data.matched_question)}" &middot; saved ${data.tokens_saved} tokens</div>`
+            : "";
+
+          const cites = (data.citations || []).map((c) =>
+            `<span class="cite">${esc(c.doc_name)} p.${c.page_num}${c.score != null ? ` (${c.score})` : ""}</span>`
+          ).join("");
+
+          feed.insertAdjacentHTML("afterbegin", `
+            <article class="entry">
+              <div class="entry-head">
+                <span class="entry-q">${esc(data.question)}</span>
+                ${tag}
+              </div>
+              ${sub}
+              <div class="entry-body">${esc(data.answer)}</div>
+              ${cites ? `<div class="entry-foot">${cites}</div>` : ""}
+            </article>
+          `);
+          await refreshStatus();
+        } else {
+          const items = (data.results || []).map((r, idx) => `
+            <div class="chunk-box">
+              <div class="chunk-meta">
+                <span>#${idx + 1} ${esc(r.doc_name)} &middot; p.${r.page_num}</span>
+                <span>${r.score != null ? `score ${r.score}` : mode}</span>
+              </div>
+              <div class="chunk-text">${esc(r.content)}</div>
+            </div>
+          `).join("");
+
+          feed.insertAdjacentHTML("afterbegin", `
+            <article class="entry">
+              <div class="entry-head">
+                <span class="entry-q">${esc(data.question)}</span>
+                <span class="tag">${esc(mode.toUpperCase())} &middot; ${data.latency_ms}ms</span>
+              </div>
+              <div class="chunk-list">${items || '<div class="empty-docs">No matching chunks.</div>'}</div>
+            </article>
+          `);
+        }
+      } catch (err) {
+        feed.insertAdjacentHTML("afterbegin", `<div class="err-banner">${esc(err.message)}</div>`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Query";
+      }
+    });
+
+    refreshStatus();
+    loadDocuments();
+  </script>
+</body>
+</html>
