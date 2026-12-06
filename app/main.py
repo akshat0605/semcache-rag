@@ -88,23 +88,26 @@ async def list_documents(tenant_id: str = "default"):
         )
         rows = (await session.execute(stmt)).all()
 
-        tenants_stmt = (
-            select(DocumentChunk.tenant_id)
-            .distinct()
-            .order_by(DocumentChunk.tenant_id)
-        )
-        tenants = [r[0] for r in (await session.execute(tenants_stmt)).all()]
-
-    if tenant_id not in tenants:
-        tenants = [tenant_id] + tenants
-
     return {
         "tenant_id": tenant_id,
-        "tenants": tenants,
         "documents": [
             {"doc_name": r.doc_name, "chunks": r.chunks, "pages": r.pages}
             for r in rows
         ],
+    }
+
+
+@app.delete("/documents")
+async def delete_all_documents(tenant_id: str = "default"):
+    async with AsyncSessionLocal() as session:
+        stmt = delete(DocumentChunk).where(DocumentChunk.tenant_id == tenant_id)
+        result = await session.execute(stmt)
+        await session.commit()
+
+    return {
+        "status": "cleared",
+        "tenant_id": tenant_id,
+        "chunks_removed": result.rowcount,
     }
 
 
@@ -118,7 +121,6 @@ async def delete_document(doc_name: str, tenant_id: str = "default"):
         result = await session.execute(stmt)
         await session.commit()
 
-    await clear_cache()
     return {
         "status": "deleted",
         "doc_name": doc_name,
@@ -131,7 +133,7 @@ async def ingest_pdf(
     file: UploadFile = File(...),
     tenant_id: str = Form("default"),
 ):
-    if not file.filename.lower().endswith(".pdf"):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
     try:
@@ -143,9 +145,15 @@ async def ingest_pdf(
             )
         records = await asyncio.to_thread(parse_and_embed_pdf, file_bytes)
         if not records:
-            raise HTTPException(status_code=400, detail="No extractable text found in PDF.")
+            raise HTTPException(status_code=400, detail="No readable text found in this PDF.")
 
         async with AsyncSessionLocal() as session:
+            await session.execute(
+                delete(DocumentChunk).where(
+                    DocumentChunk.tenant_id == tenant_id,
+                    DocumentChunk.doc_name == file.filename,
+                )
+            )
             chunks = [
                 DocumentChunk(
                     tenant_id=tenant_id,

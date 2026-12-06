@@ -3,83 +3,87 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>semcache-rag</title>
+  <title>SemCache — Ask Your PDFs</title>
   <style>
     :root {
-      --bg: #0a0a0b;
-      --surface: #111113;
-      --surface-2: #18181b;
-      --border: #26262a;
-      --border-strong: #3a3a40;
-      --text: #f4f4f5;
-      --muted: #8b8b94;
-      --dim: #5c5c64;
-      --hit: #22c55e;
-      --miss: #eab308;
-      --err: #ef4444;
-      --mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
+      --bg: #09090b;
+      --surface: #111114;
+      --surface-2: #18181c;
+      --border: #27272a;
+      --border-strong: #3f3f46;
+      --text: #fafafa;
+      --text-soft: #d4d4d8;
+      --muted: #a1a1aa;
+      --accent: #ffffff;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.12);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.12);
+      --red: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
-    body {
+    html, body {
+      height: 100%;
       background: var(--bg);
       color: var(--text);
       font-family: var(--sans);
-      font-size: 14px;
-      line-height: 1.5;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
     }
 
-    /* Top bar */
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* Header */
     header {
-      height: 52px;
-      padding: 0 20px;
-      border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      background: var(--bg);
-      position: sticky;
-      top: 0;
-      z-index: 10;
+      gap: 12px;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+      z-index: 20;
     }
 
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
-      font-family: var(--mono);
-      font-size: 13px;
       font-weight: 600;
+      font-size: 15px;
       letter-spacing: -0.01em;
+      white-space: nowrap;
     }
 
-    .dot {
-      width: 7px;
-      height: 7px;
+    .status-dot {
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
-      background: var(--dim);
-      display: inline-block;
+      background: var(--amber);
+      flex-shrink: 0;
     }
-    .dot.ok { background: var(--hit); }
-    .dot.err { background: var(--err); }
+    .status-dot.ok { background: var(--green); }
+    .status-dot.err { background: var(--red); }
 
-    .telemetry {
+    .metrics-bar {
       display: flex;
       align-items: center;
-      gap: 18px;
-      font-family: var(--mono);
+      gap: 16px;
       font-size: 12px;
       color: var(--muted);
-      overflow-x: auto;
+      font-family: var(--mono);
     }
-    .telemetry b { color: var(--text); font-weight: 500; }
-    .telemetry .v-hit { color: var(--hit); }
+    .metrics-bar strong { color: var(--text); font-weight: 600; }
+    .metrics-bar .green { color: var(--green); }
 
     .header-actions {
       display: flex;
@@ -87,103 +91,114 @@
       gap: 8px;
     }
 
-    .btn-ghost {
-      background: transparent;
-      color: var(--muted);
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 8px;
       border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 5px 10px;
-      font-size: 12px;
-      font-family: var(--sans);
-      text-decoration: none;
-      cursor: pointer;
-      transition: border-color 0.15s, color 0.15s;
-    }
-    .btn-ghost:hover { border-color: var(--border-strong); color: var(--text); }
-
-    .btn-primary {
-      background: var(--text);
-      color: #09090b;
-      border: 1px solid var(--text);
-      border-radius: 6px;
-      padding: 7px 14px;
+      background: var(--surface-2);
+      color: var(--text);
       font-size: 13px;
       font-weight: 500;
       cursor: pointer;
-      transition: opacity 0.15s;
+      text-decoration: none;
+      transition: border-color 0.15s, background 0.15s, opacity 0.15s;
+      white-space: nowrap;
     }
-    .btn-primary:hover { opacity: 0.88; }
-    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn:hover { border-color: var(--border-strong); background: #202026; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-    /* Main workspace */
+    .btn-primary {
+      background: var(--accent);
+      color: #09090b;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .btn-primary:hover { background: #e4e4e7; border-color: #e4e4e7; }
+
+    .btn-danger {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.35);
+      background: rgba(239, 68, 68, 0.08);
+    }
+    .btn-danger:hover {
+      border-color: var(--red);
+      background: rgba(239, 68, 68, 0.16);
+    }
+
+    .mobile-files-btn { display: none; }
+
+    /* Layout */
     .layout {
+      display: flex;
       flex: 1;
-      display: grid;
-      grid-template-columns: 310px 1fr;
-      min-height: calc(100vh - 52px);
+      min-height: 0;
+      position: relative;
     }
 
-    @media (max-width: 860px) {
-      .layout { grid-template-columns: 1fr; }
-      aside { border-right: none; border-bottom: 1px solid var(--border); }
-      .telemetry { display: none; }
-    }
-
-    /* Left Sidebar */
+    /* Sidebar */
     aside {
+      width: 310px;
+      flex-shrink: 0;
       border-right: 1px solid var(--border);
-      padding: 18px;
+      background: var(--surface);
+      padding: 18px 16px;
       display: flex;
       flex-direction: column;
-      gap: 22px;
-      background: var(--surface);
+      gap: 18px;
+      overflow-y: auto;
     }
 
-    .section-label {
-      font-family: var(--mono);
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--dim);
-      margin-bottom: 10px;
-      display: flex;
-      justify-content: space-between;
+    .sidebar-mobile-head {
+      display: none;
       align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 14px;
     }
 
-    input[type="text"], select {
-      width: 100%;
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 8px 10px;
-      font-size: 13px;
-      font-family: var(--sans);
-      outline: none;
-    }
-    input[type="text"]:focus, select:focus { border-color: var(--border-strong); }
-
-    .tenant-row { display: flex; gap: 6px; }
-    .tenant-pills {
+    .privacy-pill {
       display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 8px;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
     }
-    .pill {
+    .privacy-pill svg { flex-shrink: 0; margin-top: 1px; color: var(--green); }
+    .privacy-pill strong { color: var(--text-soft); font-weight: 500; }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .section-label {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .count-badge {
       font-family: var(--mono);
       font-size: 11px;
-      padding: 3px 8px;
-      border-radius: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
       border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--muted);
-      cursor: pointer;
-    }
-    .pill.active {
-      border-color: var(--text);
-      color: var(--text);
+      color: var(--text-soft);
     }
 
     /* Dropzone */
@@ -195,7 +210,7 @@
       gap: 6px;
       width: 100%;
       border: 1px dashed var(--border-strong);
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 20px 14px;
       text-align: center;
       background: var(--bg);
@@ -209,458 +224,810 @@
     }
     .upload-box input { display: none; }
     .upload-icon {
-      width: 28px;
-      height: 28px;
-      border-radius: 6px;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
       border: 1px solid var(--border);
       background: var(--surface);
       display: flex;
       align-items: center;
       justify-content: center;
-      color: var(--muted);
+      color: var(--text-soft);
       margin-bottom: 2px;
     }
-    .upload-title { font-size: 13px; font-weight: 500; color: var(--text); }
-    .upload-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+    .upload-title { font-size: 13px; font-weight: 600; color: var(--text); }
+    .upload-sub { font-size: 11px; color: var(--muted); }
+
+    .upload-status {
+      margin-top: 8px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+      min-height: 16px;
+      word-break: break-word;
+    }
+    .upload-status.ok { color: var(--green); }
+    .upload-status.err { color: #fca5a5; }
 
     /* Document list */
     .doc-list {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      max-height: 220px;
-      overflow-y: auto;
+      gap: 8px;
+    }
+    .doc-empty {
+      font-size: 13px;
+      color: var(--muted);
+      padding: 10px 0;
     }
     .doc-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 8px 10px;
-      background: var(--bg);
+      padding: 10px 12px;
+      border-radius: 8px;
       border: 1px solid var(--border);
-      border-radius: 6px;
+      background: var(--bg);
     }
-    .doc-meta { min-width: 0; }
+    .doc-info { min-width: 0; }
     .doc-name {
-      font-size: 12px;
+      font-size: 13px;
+      font-weight: 500;
       color: var(--text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .doc-stats {
-      font-family: var(--mono);
+    .doc-meta {
       font-size: 11px;
-      color: var(--dim);
+      color: var(--muted);
+      margin-top: 2px;
     }
     .doc-del {
-      background: none;
-      border: none;
-      color: var(--dim);
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 16px;
       cursor: pointer;
-      font-size: 15px;
-      line-height: 1;
-      padding: 2px 5px;
-      border-radius: 4px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-    .doc-del:hover { color: var(--err); background: var(--surface-2); }
+    .doc-del:hover {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.4);
+      background: rgba(239, 68, 68, 0.1);
+    }
 
-    .empty-docs {
+    .clear-all-wrap {
+      margin-top: 10px;
+      display: none;
+    }
+    .clear-all-wrap.visible { display: block; }
+    .clear-all-wrap .btn { width: 100%; }
+
+    /* Advanced Settings */
+    details.advanced {
+      margin-top: auto;
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+    }
+    details.advanced summary {
+      list-style: none;
+      cursor: pointer;
       font-size: 12px;
-      color: var(--dim);
-      padding: 10px 0;
+      font-weight: 600;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
     }
+    details.advanced summary::-webkit-details-marker { display: none; }
+    details.advanced summary::after { content: "+"; font-family: var(--mono); font-size: 14px; }
+    details.advanced[open] summary::after { content: "−"; }
 
-    .control-grid {
-      display: grid;
-      grid-template-columns: 1fr 78px;
-      gap: 8px;
+    .adv-body {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
-    .field-label {
+    .field label {
       display: block;
       font-size: 11px;
       color: var(--muted);
-      margin-bottom: 4px;
+      margin-bottom: 5px;
     }
-
-    /* Right Main Panel */
-    main {
-      display: flex;
-      flex-direction: column;
-      max-width: 900px;
+    .field select {
       width: 100%;
-      margin: 0 auto;
-      padding: 24px 28px;
-      gap: 20px;
+      height: 38px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      padding: 0 10px;
+      font-size: 13px;
     }
-
-    .query-bar {
+    .adv-links {
       display: flex;
       gap: 8px;
     }
-    .query-bar input {
+    .adv-links .btn { flex: 1; font-size: 12px; height: 34px; }
+
+    /* Main Workspace */
+    main {
       flex: 1;
-      padding: 10px 12px;
-      font-size: 14px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      background: var(--bg);
+    }
+
+    .query-bar-wrap {
+      padding: 16px 22px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+
+    .query-form {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      gap: 10px;
+    }
+
+    .query-input {
+      flex: 1;
+      min-width: 0;
+      height: 46px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
       background: var(--surface);
+      color: var(--text);
+      padding: 0 14px;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .query-input:focus { border-color: var(--border-strong); }
+    .query-input::placeholder { color: #71717a; }
+
+    .query-submit {
+      height: 46px;
+      padding: 0 20px;
+      border-radius: 10px;
+      font-size: 14px;
     }
 
     .feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 22px 36px;
+    }
+
+    .feed-inner {
+      max-width: 820px;
+      margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 16px;
     }
 
-    .empty-state {
+    /* Welcome / Empty State */
+    .welcome-card {
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 36px 24px;
-      text-align: center;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .empty-state code {
-      font-family: var(--mono);
-      font-size: 12px;
-      color: var(--text);
-      background: var(--surface-2);
-      padding: 2px 5px;
-      border-radius: 4px;
-    }
-
-    /* Result Entry */
-    .entry {
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 12px;
       background: var(--surface);
-      overflow: hidden;
+      padding: 24px;
+    }
+    .welcome-card h1 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      margin-bottom: 6px;
+    }
+    .welcome-card p {
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.5;
+      margin-bottom: 18px;
     }
 
-    .entry-head {
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .step {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg);
+      padding: 14px;
+    }
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      font-size: 11px;
+      font-family: var(--mono);
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .step-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .step-desc {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .welcome-cta {
+      margin-top: 18px;
       display: flex;
       align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .welcome-cta span { font-size: 12px; color: var(--muted); }
+
+    /* Answer Cards */
+    .card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
     }
-
-    .entry-q {
-      font-weight: 500;
-      font-size: 14px;
+    .card-q {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.4;
       color: var(--text);
     }
 
-    .tag {
-      font-family: var(--mono);
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
       font-size: 11px;
-      padding: 2px 8px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      color: var(--muted);
+      font-family: var(--mono);
+      font-weight: 600;
       white-space: nowrap;
     }
-    .tag.hit { border-color: rgba(34, 197, 94, 0.4); color: var(--hit); }
-    .tag.miss { border-color: rgba(234, 179, 8, 0.35); color: var(--miss); }
-
-    .entry-sub {
-      padding: 8px 16px 0;
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
+    .badge.hit {
+      color: var(--green);
+      background: var(--green-bg);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .badge.miss {
+      color: var(--amber);
+      background: var(--amber-bg);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+    .badge.search {
+      color: var(--text-soft);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+    }
+    .badge.error {
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
     }
 
-    .entry-body {
-      padding: 14px 16px;
+    .matched-note {
+      font-size: 12px;
+      color: var(--green);
+      background: rgba(34, 197, 94, 0.06);
+      border-left: 2px solid var(--green);
+      padding: 6px 10px;
+      border-radius: 0 6px 6px 0;
+    }
+
+    .card-body {
       font-size: 14px;
-      color: #d4d4d8;
-      white-space: pre-wrap;
       line-height: 1.65;
+      color: var(--text-soft);
+      white-space: pre-wrap;
+      word-break: break-word;
     }
 
-    .entry-foot {
-      padding: 10px 16px;
-      border-top: 1px solid var(--border);
+    .citations {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      background: var(--bg);
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
     }
-
-    .cite {
-      font-family: var(--mono);
+    .cite-pill {
       font-size: 11px;
+      font-family: var(--mono);
       color: var(--muted);
-      padding: 2px 7px;
+      background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 4px;
+      padding: 3px 8px;
+      border-radius: 6px;
     }
 
-    .chunk-list {
-      padding: 12px 16px;
+    .passage-list {
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
-    .chunk-box {
-      padding: 10px 12px;
-      background: var(--bg);
+    .passage {
+      padding: 12px;
+      border-radius: 8px;
       border: 1px solid var(--border);
-      border-radius: 6px;
+      background: var(--bg);
     }
-    .chunk-meta {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
-      margin-bottom: 5px;
+    .passage-head {
       display: flex;
       justify-content: space-between;
+      font-size: 11px;
+      font-family: var(--mono);
+      color: var(--muted);
+      margin-bottom: 6px;
     }
-    .chunk-text {
+    .passage-text {
       font-size: 13px;
-      color: #d4d4d8;
       line-height: 1.55;
+      color: var(--text-soft);
     }
 
-    .err-banner {
-      border: 1px solid rgba(239, 68, 68, 0.4);
-      background: rgba(239, 68, 68, 0.08);
-      color: #fca5a5;
-      padding: 10px 14px;
-      border-radius: 6px;
-      font-family: var(--mono);
-      font-size: 12px;
+    /* Drawer backdrop for mobile */
+    .backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      z-index: 30;
+    }
+    .backdrop.open { display: block; }
+
+    /* Responsive Mobile Styles */
+    @media (max-width: 768px) {
+      header {
+        padding: 10px 14px;
+        flex-wrap: wrap;
+      }
+      .metrics-bar {
+        order: 3;
+        width: 100%;
+        justify-content: space-between;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+        font-size: 11px;
+        gap: 8px;
+      }
+      .hide-sm { display: none; }
+      .mobile-files-btn { display: inline-flex; }
+
+      aside {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(86vw, 330px);
+        z-index: 40;
+        transform: translateX(-105%);
+        transition: transform 0.22s ease;
+        box-shadow: 12px 0 32px rgba(0, 0, 0, 0.6);
+      }
+      aside.open { transform: translateX(0); }
+      .sidebar-mobile-head { display: flex; }
+
+      .query-bar-wrap { padding: 12px 14px; }
+      .query-input, .field select { font-size: 16px; } /* prevents iOS zoom */
+      .query-submit { padding: 0 16px; }
+
+      .feed { padding: 14px 14px 28px; }
+      .welcome-card { padding: 18px; }
+      .steps { grid-template-columns: 1fr; }
+      .card { padding: 15px; }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <span id="status-dot" class="dot"></span>
-      <span>semcache-rag</span>
+      <span class="status-dot" id="status-dot" title="Connecting..."></span>
+      <span>SemCache</span>
     </div>
 
-    <div class="telemetry">
-      <span>queries <b id="m-total">0</b></span>
-      <span>hit_rate <b id="m-hitrate" class="v-hit">0%</b></span>
-      <span>hit <b id="m-hitlat">0ms</b></span>
-      <span>miss <b id="m-misslat">0ms</b></span>
-      <span>saved <b id="m-tokens">0</b> tok</span>
+    <div class="metrics-bar" id="metrics-bar">
+      <span>Queries: <strong id="m-queries">0</strong></span>
+      <span>Instant Hits: <strong class="green" id="m-hitrate">0%</strong></span>
+      <span class="hide-sm">Avg Hit: <strong id="m-hitms">0ms</strong></span>
+      <span class="hide-sm">Avg AI: <strong id="m-missms">0ms</strong></span>
+      <span>Tokens Saved: <strong id="m-saved">0</strong></span>
     </div>
 
     <div class="header-actions">
-      <a class="btn-ghost" href="/docs" target="_blank">/docs</a>
-      <button class="btn-ghost" onclick="clearCache()">Clear Cache</button>
+      <button class="btn mobile-files-btn" id="open-drawer-btn" type="button">
+        PDFs (<span id="mobile-doc-count">0</span>)
+      </button>
     </div>
   </header>
 
+  <div class="backdrop" id="backdrop"></div>
+
   <div class="layout">
-    <aside>
-      <!-- Namespace -->
-      <div>
-        <div class="section-label"><span>Namespace</span></div>
-        <div class="tenant-row">
-          <input id="tenant-input" type="text" value="default" placeholder="e.g. notes, resume" />
-          <button class="btn-ghost" type="button" onclick="applyTenant()">Switch</button>
-        </div>
-        <div id="tenant-pills" class="tenant-pills"></div>
+    <aside id="sidebar">
+      <div class="sidebar-mobile-head">
+        <span>Your PDFs &amp; Settings</span>
+        <button class="btn" id="close-drawer-btn" type="button" style="height:32px;padding:0 10px;">Done</button>
       </div>
 
-      <!-- Indexed Documents -->
-      <div>
-        <div class="section-label">
-          <span>Indexed PDFs</span>
-          <span id="doc-count">0</span>
-        </div>
-        <div id="doc-list" class="doc-list">
-          <div class="empty-docs">Loading documents...</div>
-        </div>
+      <div class="privacy-pill">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <div><strong>Private to this tab.</strong> Other visitors cannot see or search your uploaded PDFs.</div>
       </div>
 
-      <!-- Upload PDF -->
       <div>
-        <div class="section-label"><span>Add Document</span></div>
+        <div class="section-head">
+          <span class="section-label">Upload PDF</span>
+        </div>
         <label class="upload-box" id="dropzone">
           <input id="pdf-file" type="file" accept=".pdf" />
           <div class="upload-icon" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="17 8 12 3 7 8"/>
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
           </div>
-          <div class="upload-title" id="upload-label">Click or drop a PDF</div>
-          <div class="upload-sub">PDF &middot; indexed into active namespace</div>
+          <div class="upload-title" id="upload-label">Tap or drop a PDF</div>
+          <div class="upload-sub">Up to 10 MB &middot; Text-based PDFs</div>
         </label>
-        <div id="upload-status" class="upload-status"></div>
+        <div class="upload-status" id="upload-status"></div>
       </div>
 
-      <!-- Retrieval Controls -->
       <div>
-        <div class="section-label"><span>Query Pipeline</span></div>
-        <div class="control-grid">
-          <div>
-            <label class="field-label" for="mode-select">Mode</label>
-            <select id="mode-select">
-              <option value="rag">RAG + Cache</option>
-              <option value="hybrid">Hybrid Search</option>
-              <option value="vector">Vector Only</option>
-              <option value="bm25">BM25 Only</option>
-            </select>
-          </div>
-          <div>
-            <label class="field-label" for="topk-input">Top-K</label>
-            <select id="topk-input">
-              <option value="3">3</option>
-              <option value="4" selected>4</option>
-              <option value="5">5</option>
-              <option value="8">8</option>
-            </select>
-          </div>
+        <div class="section-head">
+          <span class="section-label">Your Uploaded PDFs</span>
+          <span class="count-badge" id="doc-count">0</span>
+        </div>
+        <div class="doc-list" id="doc-list">
+          <div class="doc-empty">No PDFs uploaded in this session yet.</div>
+        </div>
+        <div class="clear-all-wrap" id="clear-all-wrap">
+          <button class="btn btn-danger" id="clear-session-btn" type="button">
+            Delete All My PDFs
+          </button>
         </div>
       </div>
+
+      <details class="advanced">
+        <summary>Advanced Settings</summary>
+        <div class="adv-body">
+          <div class="field">
+            <label for="mode-select">Answer Mode</label>
+            <select id="mode-select">
+              <option value="rag">AI Answer + Fast Cache (Recommended)</option>
+              <option value="hybrid">Raw Passages — Hybrid Search</option>
+              <option value="vector">Raw Passages — Meaning Only</option>
+              <option value="bm25">Raw Passages — Exact Keywords</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="topk-select">Passages to Check</label>
+            <select id="topk-select">
+              <option value="2">2 passages (faster)</option>
+              <option value="4" selected>4 passages (balanced)</option>
+              <option value="6">6 passages (broader)</option>
+              <option value="8">8 passages (deepest)</option>
+            </select>
+          </div>
+          <div class="adv-links">
+            <button class="btn" id="clear-cache-btn" type="button">Reset Cache</button>
+            <a class="btn" href="/docs" target="_blank" rel="noopener">API Docs</a>
+          </div>
+        </div>
+      </details>
     </aside>
 
     <main>
-      <form id="query-form" class="query-bar">
-        <input id="question-input" type="text" required autocomplete="off" placeholder="Ask anything across the indexed PDFs in this namespace..." />
-        <button id="ask-btn" class="btn-primary" type="submit">Query</button>
-      </form>
+      <div class="query-bar-wrap">
+        <form class="query-form" id="query-form">
+          <input
+            id="question-input"
+            class="query-input"
+            type="text"
+            placeholder="Ask a question about your uploaded PDFs..."
+            autocomplete="off"
+          />
+          <button class="btn btn-primary query-submit" id="ask-btn" type="submit">Ask</button>
+        </form>
+      </div>
 
-      <div id="results-feed" class="feed">
-        <div class="empty-state">
-          Upload any PDF on the left (or switch to a new namespace like <code>resume</code> or <code>notes</code>) and ask a question above.<br /><br />
-          Ask the same question again in different words to observe a Redis semantic cache hit.
+      <div class="feed">
+        <div class="feed-inner" id="feed">
+          <div class="welcome-card" id="welcome-card">
+            <h1>Ask questions across your PDFs</h1>
+            <p>Upload any text PDF and get grounded answers with page citations. Rephrase a question to see the semantic cache respond in milliseconds.</p>
+            <div class="steps">
+              <div class="step">
+                <div class="step-num">1</div>
+                <div class="step-title">Upload PDFs</div>
+                <div class="step-desc">Add one or more PDFs (max 10 MB each). Files stay private to your current browser tab.</div>
+              </div>
+              <div class="step">
+                <div class="step-num">2</div>
+                <div class="step-title">Ask anything</div>
+                <div class="step-desc">Type a question above to read relevant pages and generate a cited answer.</div>
+              </div>
+              <div class="step">
+                <div class="step-num">3</div>
+                <div class="step-title">Rephrase to test speed</div>
+                <div class="step-desc">Ask the same thing in different words to trigger a green <strong>Instant Hit</strong> from Redis.</div>
+              </div>
+            </div>
+            <div class="welcome-cta">
+              <button class="btn btn-primary" id="welcome-upload-btn" type="button">Upload a PDF</button>
+              <span>Tip: You can upload multiple PDFs and ask questions across all of them.</span>
+            </div>
+          </div>
         </div>
       </div>
     </main>
   </div>
 
   <script>
-    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[m]));
+    // Private per-tab session ID (isolated from all other users & new tabs)
+    function getOrCreateSessionId() {
+      let id = sessionStorage.getItem("semcache_session_id");
+      if (!id) {
+        const rand = (window.crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : (Date.now().toString(36) + Math.random().toString(36).slice(2));
+        id = "sess_" + rand;
+        sessionStorage.setItem("semcache_session_id", id);
+      }
+      return id;
+    }
 
-    let currentTenant = "default";
+    let currentSessionId = getOrCreateSessionId();
+    let currentDocs = [];
 
-    async function refreshStatus() {
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.getElementById("backdrop");
+    const fileInput = document.getElementById("pdf-file");
+    const dropzone = document.getElementById("dropzone");
+    const uploadStatus = document.getElementById("upload-status");
+    const uploadLabel = document.getElementById("upload-label");
+    const docListEl = document.getElementById("doc-list");
+    const docCountEl = document.getElementById("doc-count");
+    const mobileDocCountEl = document.getElementById("mobile-doc-count");
+    const clearAllWrap = document.getElementById("clear-all-wrap");
+    const feedEl = document.getElementById("feed");
+    const questionInput = document.getElementById("question-input");
+    const askBtn = document.getElementById("ask-btn");
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function openDrawer() {
+      sidebar.classList.add("open");
+      backdrop.classList.add("open");
+    }
+    function closeDrawer() {
+      sidebar.classList.remove("open");
+      backdrop.classList.remove("open");
+    }
+
+    document.getElementById("open-drawer-btn").addEventListener("click", openDrawer);
+    document.getElementById("close-drawer-btn").addEventListener("click", closeDrawer);
+    backdrop.addEventListener("click", closeDrawer);
+    document.getElementById("welcome-upload-btn").addEventListener("click", () => fileInput.click());
+
+    async function checkHealth() {
       const dot = document.getElementById("status-dot");
       try {
-        const [hRes, mRes] = await Promise.all([fetch("/health"), fetch("/metrics")]);
-        const health = await hRes.json();
-        dot.className = health.status === "ok" ? "dot ok" : "dot err";
-
-        const m = await mRes.json();
-        document.getElementById("m-total").textContent = m.total_queries ?? 0;
-        document.getElementById("m-hitrate").textContent = `${m.cache_hit_rate_pct ?? 0}%`;
-        document.getElementById("m-hitlat").textContent = `${m.avg_hit_latency_ms ?? 0}ms`;
-        document.getElementById("m-misslat").textContent = `${m.avg_miss_latency_ms ?? 0}ms`;
-        document.getElementById("m-tokens").textContent = (m.estimated_tokens_saved ?? 0).toLocaleString();
+        const res = await fetch("/health");
+        const data = await res.json();
+        if (res.ok && data.status === "ok") {
+          dot.className = "status-dot ok";
+          dot.title = "Connected to database & cache";
+        } else {
+          dot.className = "status-dot err";
+          dot.title = "Service degraded";
+        }
       } catch {
-        dot.className = "dot err";
+        dot.className = "status-dot err";
+        dot.title = "Server unreachable";
       }
+    }
+
+    async function loadMetrics() {
+      try {
+        const res = await fetch("/metrics");
+        if (!res.ok) return;
+        const m = await res.json();
+        const queries = m.total_queries ?? m.queries ?? 0;
+        let hitRate = m.hit_rate_pct ?? m.hit_rate ?? 0;
+        if (m.hit_rate_pct == null && hitRate > 0 && hitRate <= 1) {
+          hitRate = hitRate * 100;
+        }
+        const hitMs = m.avg_hit_latency_ms ?? m.avg_hit_ms ?? m.hit_latency_ms ?? 0;
+        const missMs = m.avg_miss_latency_ms ?? m.avg_miss_ms ?? m.miss_latency_ms ?? 0;
+        const saved = m.tokens_saved ?? m.total_tokens_saved ?? m.saved_tokens ?? 0;
+
+        document.getElementById("m-queries").textContent = Math.round(queries);
+        document.getElementById("m-hitrate").textContent = `${Math.round(hitRate)}%`;
+        document.getElementById("m-hitms").textContent = `${Math.round(hitMs)}ms`;
+        document.getElementById("m-missms").textContent = `${Math.round(missMs)}ms`;
+        document.getElementById("m-saved").textContent = Math.round(saved).toLocaleString();
+      } catch {}
     }
 
     async function loadDocuments() {
-      const listEl = document.getElementById("doc-list");
-      const countEl = document.getElementById("doc-count");
-      const pillsEl = document.getElementById("tenant-pills");
-
       try {
-        const res = await fetch(`/documents?tenant_id=${encodeURIComponent(currentTenant)}`);
+        const res = await fetch(`/documents?tenant_id=${encodeURIComponent(currentSessionId)}`);
+        if (!res.ok) return;
         const data = await res.json();
+        currentDocs = data.documents || [];
+        renderDocuments();
+      } catch {}
+    }
 
-        pillsEl.innerHTML = (data.tenants || ["default"]).map((t) => `
-          <button type="button" class="pill ${t === currentTenant ? "active" : ""}" onclick="selectTenant('${esc(t)}')">${esc(t)}</button>
-        `).join("");
+    function renderDocuments() {
+      docCountEl.textContent = currentDocs.length;
+      mobileDocCountEl.textContent = currentDocs.length;
+      clearAllWrap.classList.toggle("visible", currentDocs.length > 0);
 
-        const docs = data.documents || [];
-        countEl.textContent = docs.length;
-
-        if (!docs.length) {
-          listEl.innerHTML = `<div class="empty-docs">No PDFs in "${esc(currentTenant)}" yet.</div>`;
-          return;
-        }
-
-        listEl.innerHTML = docs.map((d) => `
-          <div class="doc-item">
-            <div class="doc-meta">
-              <div class="doc-name" title="${esc(d.doc_name)}">${esc(d.doc_name)}</div>
-              <div class="doc-stats">${d.pages} pages &middot; ${d.chunks} chunks</div>
-            </div>
-            <button class="doc-del" title="Remove document" onclick="deleteDoc('${encodeURIComponent(d.doc_name)}')">&times;</button>
-          </div>
-        `).join("");
-      } catch {
-        listEl.innerHTML = `<div class="empty-docs">Failed to load documents.</div>`;
+      if (!currentDocs.length) {
+        docListEl.innerHTML = `<div class="doc-empty">No PDFs uploaded in this session yet.</div>`;
+        return;
       }
-    }
 
-    function selectTenant(name) {
-      currentTenant = name;
-      document.getElementById("tenant-input").value = name;
-      loadDocuments();
-    }
+      docListEl.innerHTML = currentDocs.map((doc) => {
+        const pagesText = doc.pages === 1 ? "1 page" : `${doc.pages} pages`;
+        return `
+          <div class="doc-item">
+            <div class="doc-info">
+              <div class="doc-name" title="${escapeHtml(doc.doc_name)}">${escapeHtml(doc.doc_name)}</div>
+              <div class="doc-meta">${escapeHtml(pagesText)} &middot; ${doc.chunks} sections</div>
+            </div>
+            <button
+              class="doc-del"
+              type="button"
+              title="Remove PDF"
+              data-doc="${escapeHtml(doc.doc_name)}"
+            >&times;</button>
+          </div>
+        `;
+      }).join("");
 
-    function applyTenant() {
-      const val = document.getElementById("tenant-input").value.trim().replace(/[^a-zA-Z0-9_-]/g, "") || "default";
-      selectTenant(val);
-    }
-
-    async function deleteDoc(encodedName) {
-      const name = decodeURIComponent(encodedName);
-      await fetch(`/documents/${encodedName}?tenant_id=${encodeURIComponent(currentTenant)}`, { method: "DELETE" });
-      await Promise.all([loadDocuments(), refreshStatus()]);
-    }
-
-    async function clearCache() {
-      await fetch("/cache/clear", { method: "POST" });
-      await refreshStatus();
+      docListEl.querySelectorAll(".doc-del").forEach((btn) => {
+        btn.addEventListener("click", () => deleteDocument(btn.getAttribute("data-doc")));
+      });
     }
 
     async function uploadPdfFile(file) {
       if (!file) return;
-      const MAX_MB = 10;
-      if (file.size > MAX_MB * 1024 * 1024) {
-        document.getElementById("upload-status").textContent =
-          `Error: File exceeds ${MAX_MB} MB limit (${(file.size / 1024 / 1024).toFixed(1)} MB).`;
-        document.getElementById("pdf-file").value = "";
+      if (!file.name.toLowerCase().endsWith(".pdf")) {
+        setUploadStatus("Please choose a .pdf file.", "err");
+        fileInput.value = "";
         return;
       }
-      const statusEl = document.getElementById("upload-status");
-      const labelEl = document.getElementById("upload-label");
 
-      applyTenant();
-      labelEl.textContent = `Indexing ${file.name}...`;
-      statusEl.textContent = "Chunking & generating embeddings...";
+      const MAX_MB = 10;
+      if (file.size > MAX_MB * 1024 * 1024) {
+        setUploadStatus(`File is too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Max is ${MAX_MB} MB.`, "err");
+        fileInput.value = "";
+        return;
+      }
 
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("tenant_id", currentTenant);
+      uploadLabel.textContent = "Reading & indexing PDF...";
+      setUploadStatus(`Uploading "${file.name}"...`, "");
 
       try {
-        const res = await fetch("/ingest", { method: "POST", body: formData });
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("tenant_id", currentSessionId);
+
+        const res = await fetch("/ingest", { method: "POST", body: fd });
         const raw = await res.text();
         let data;
         try { data = JSON.parse(raw); } catch { data = { detail: raw }; }
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-        statusEl.textContent = `Indexed ${data.chunks_stored} chunks into "${data.tenant_id}"`;
+
+        if (!res.ok) throw new Error(data.detail || `Upload failed (HTTP ${res.status})`);
+
+        setUploadStatus(`Ready: "${data.doc_name}" (${data.chunks_stored} sections indexed).`, "ok");
         await loadDocuments();
+        if (window.innerWidth <= 768) closeDrawer();
+        questionInput.focus();
       } catch (err) {
-        statusEl.textContent = `Error: ${err.message}`;
+        setUploadStatus(`Error: ${err.message}`, "err");
       } finally {
-        labelEl.textContent = "Click or drop a PDF here";
-        document.getElementById("pdf-file").value = "";
+        uploadLabel.textContent = "Tap or drop a PDF";
+        fileInput.value = "";
       }
     }
 
-    document.getElementById("pdf-file").addEventListener("change", (e) => {
-      if (e.target.files.length) uploadPdfFile(e.target.files[0]);
+    function setUploadStatus(msg, cls) {
+      uploadStatus.textContent = msg;
+      uploadStatus.className = "upload-status" + (cls ? " " + cls : "");
+    }
+
+    async function deleteDocument(docName) {
+      if (!docName) return;
+      try {
+        await fetch(
+          `/documents/${encodeURIComponent(docName)}?tenant_id=${encodeURIComponent(currentSessionId)}`,
+          { method: "DELETE" }
+        );
+        setUploadStatus(`Removed "${docName}".`, "");
+        await loadDocuments();
+      } catch (err) {
+        setUploadStatus(`Could not remove file: ${err.message}`, "err");
+      }
+    }
+
+    document.getElementById("clear-session-btn").addEventListener("click", async () => {
+      try {
+        await fetch(`/documents?tenant_id=${encodeURIComponent(currentSessionId)}`, {
+          method: "DELETE",
+        });
+        sessionStorage.removeItem("semcache_session_id");
+        currentSessionId = getOrCreateSessionId();
+        currentDocs = [];
+        renderDocuments();
+        setUploadStatus("All your PDFs were deleted and a fresh private session started.", "ok");
+      } catch (err) {
+        setUploadStatus(`Could not clear files: ${err.message}`, "err");
+      }
     });
 
-    const dropzone = document.getElementById("dropzone");
+    document.getElementById("clear-cache-btn").addEventListener("click", async () => {
+      try {
+        const res = await fetch("/cache/clear", { method: "POST" });
+        if (res.ok) {
+          setUploadStatus("Semantic cache cleared.", "ok");
+          loadMetrics();
+        }
+      } catch {}
+    });
+
+    fileInput.addEventListener("change", (e) => {
+      if (e.target.files.length) uploadPdfFile(e.target.files[0]);
+    });
     dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
     dropzone.addEventListener("dragleave", () => { dropzone.classList.remove("dragover"); });
     dropzone.addEventListener("drop", (e) => {
@@ -669,93 +1036,129 @@
       if (e.dataTransfer.files.length) uploadPdfFile(e.dataTransfer.files[0]);
     });
 
+    function prependCard(html) {
+      const welcome = document.getElementById("welcome-card");
+      if (welcome) welcome.remove();
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML = html.trim();
+      feedEl.prepend(wrapper.firstElementChild);
+    }
+
     document.getElementById("query-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const input = document.getElementById("question-input");
-      const question = input.value.trim();
-      if (!question) return;
+      const question = questionInput.value.trim();
+      if (question.length < 2) return;
 
-      applyTenant();
+      if (currentDocs.length === 0) {
+        prependCard(`
+          <div class="card">
+            <div class="card-top">
+              <div class="card-q">${escapeHtml(question)}</div>
+              <span class="badge error">NO PDF UPLOADED</span>
+            </div>
+            <div class="card-body">Upload at least one PDF first so there is a document to search.</div>
+          </div>
+        `);
+        if (window.innerWidth <= 768) openDrawer();
+        return;
+      }
+
       const mode = document.getElementById("mode-select").value;
-      const top_k = parseInt(document.getElementById("topk-input").value, 10);
-      const btn = document.getElementById("ask-btn");
-      const feed = document.getElementById("results-feed");
+      const topK = Number(document.getElementById("topk-select").value);
 
-      if (feed.querySelector(".empty-state")) feed.innerHTML = "";
-      btn.disabled = true;
-      btn.textContent = "...";
+      askBtn.disabled = true;
+      askBtn.textContent = "Thinking...";
 
       try {
-        const endpoint = mode === "rag" ? "/query" : "/search";
-        const body = mode === "rag"
-          ? { question, tenant_id: currentTenant, top_k }
-          : { question, tenant_id: currentTenant, top_k, mode };
-
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-
         if (mode === "rag") {
-          const isHit = data.cache_status === "SEMANTIC_HIT";
-          const tag = isHit
-            ? `<span class="tag hit">HIT &middot; ${data.latency_ms}ms &middot; sim ${data.similarity_score}</span>`
-            : `<span class="tag miss">MISS &middot; ${data.latency_ms}ms &middot; ${esc(data.llm_mode)}</span>`;
+          const res = await fetch("/query", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question, tenant_id: currentSessionId, top_k: topK }),
+          });
+          const raw = await res.text();
+          let data;
+          try { data = JSON.parse(raw); } catch { data = { detail: raw }; }
+          if (!res.ok) throw new Error(data.detail || `Request failed (HTTP ${res.status})`);
 
-          const sub = isHit
-            ? `<div class="entry-sub">matched: "${esc(data.matched_question)}" &middot; saved ${data.tokens_saved} tokens</div>`
+          const isHit = data.cache_status === "SEMANTIC_HIT";
+          const simPct = data.similarity_score != null ? ` · ${Math.round(data.similarity_score * 100)}% match` : "";
+          const badgeHtml = isHit
+            ? `<span class="badge hit">INSTANT HIT &middot; ${Math.round(data.latency_ms)}ms${simPct}</span>`
+            : `<span class="badge miss">AI ANSWER &middot; ${Math.round(data.latency_ms)}ms</span>`;
+
+          const matchedHtml = isHit && data.matched_question
+            ? `<div class="matched-note">Matched earlier question: &ldquo;${escapeHtml(data.matched_question)}&rdquo;</div>`
             : "";
 
           const cites = (data.citations || []).map((c) =>
-            `<span class="cite">${esc(c.doc_name)} p.${c.page_num}${c.score != null ? ` (${c.score})` : ""}</span>`
+            `<span class="cite-pill">${escapeHtml(c.doc_name)} &middot; p. ${c.page_num}</span>`
           ).join("");
 
-          feed.insertAdjacentHTML("afterbegin", `
-            <article class="entry">
-              <div class="entry-head">
-                <span class="entry-q">${esc(data.question)}</span>
-                ${tag}
+          prependCard(`
+            <div class="card">
+              <div class="card-top">
+                <div class="card-q">${escapeHtml(data.question)}</div>
+                ${badgeHtml}
               </div>
-              ${sub}
-              <div class="entry-body">${esc(data.answer)}</div>
-              ${cites ? `<div class="entry-foot">${cites}</div>` : ""}
-            </article>
+              ${matchedHtml}
+              <div class="card-body">${escapeHtml(data.answer)}</div>
+              ${cites ? `<div class="citations">${cites}</div>` : ""}
+            </div>
           `);
-          await refreshStatus();
         } else {
-          const items = (data.results || []).map((r, idx) => `
-            <div class="chunk-box">
-              <div class="chunk-meta">
-                <span>#${idx + 1} ${esc(r.doc_name)} &middot; p.${r.page_num}</span>
-                <span>${r.score != null ? `score ${r.score}` : mode}</span>
+          const res = await fetch("/search", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question, tenant_id: currentSessionId, top_k: topK, mode }),
+          });
+          const raw = await res.text();
+          let data;
+          try { data = JSON.parse(raw); } catch { data = { detail: raw }; }
+          if (!res.ok) throw new Error(data.detail || `Search failed (HTTP ${res.status})`);
+
+          const passages = (data.results || []).map((r) => `
+            <div class="passage">
+              <div class="passage-head">
+                <span>${escapeHtml(r.doc_name)} &middot; p. ${r.page_num}</span>
+                <span>score ${Number(r.score || 0).toFixed(3)}</span>
               </div>
-              <div class="chunk-text">${esc(r.content)}</div>
+              <div class="passage-text">${escapeHtml(r.content || r.text || "")}</div>
             </div>
           `).join("");
 
-          feed.insertAdjacentHTML("afterbegin", `
-            <article class="entry">
-              <div class="entry-head">
-                <span class="entry-q">${esc(data.question)}</span>
-                <span class="tag">${esc(mode.toUpperCase())} &middot; ${data.latency_ms}ms</span>
+          prependCard(`
+            <div class="card">
+              <div class="card-top">
+                <div class="card-q">${escapeHtml(data.question)}</div>
+                <span class="badge search">${escapeHtml(mode.toUpperCase())} SEARCH &middot; ${Math.round(data.latency_ms)}ms</span>
               </div>
-              <div class="chunk-list">${items || '<div class="empty-docs">No matching chunks.</div>'}</div>
-            </article>
+              <div class="passage-list">${passages || `<div class="card-body">No matching passages found.</div>`}</div>
+            </div>
           `);
         }
+
+        questionInput.value = "";
+        await loadMetrics();
       } catch (err) {
-        feed.insertAdjacentHTML("afterbegin", `<div class="err-banner">${esc(err.message)}</div>`);
+        prependCard(`
+          <div class="card">
+            <div class="card-top">
+              <div class="card-q">${escapeHtml(question)}</div>
+              <span class="badge error">ERROR</span>
+            </div>
+            <div class="card-body">${escapeHtml(err.message)}</div>
+          </div>
+        `);
       } finally {
-        btn.disabled = false;
-        btn.textContent = "Query";
+        askBtn.disabled = false;
+        askBtn.textContent = "Ask";
       }
     });
 
-    refreshStatus();
+    checkHealth();
     loadDocuments();
+    loadMetrics();
   </script>
 </body>
 </html>
