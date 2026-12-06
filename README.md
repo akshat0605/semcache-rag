@@ -1,4 +1,7 @@
 # SemCache-RAG
+**Live Demo:** [https://semcache-rag.onrender.com/](https://semcache-rag.onrender.com/) | **Swagger API:** [https://semcache-rag.onrender.com/docs](https://semcache-rag.onrender.com/docs)
+*(Hosted on Render's free tier — first request after idle takes ~30–50s to cold-start.)*
+
 
 An asynchronous, multi-tenant **Hybrid Search & Semantic Caching RAG Microservice** built with **FastAPI**, **PostgreSQL (`pgvector`)**, **Redis 8**, and **Docker**.
 
