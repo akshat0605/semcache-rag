@@ -1,4 +1,5 @@
 import io
+import time
 import httpx
 import numpy as np
 from pypdf import PdfReader
@@ -21,7 +22,8 @@ def _l2_normalize(vec: list[float]) -> list[float]:
 
 
 def _gemini_embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
-    if not settings.gemini_api_key:
+    api_key = settings.gemini_api_key.strip()
+    if not api_key:
         raise RuntimeError("GEMINI_API_KEY is required when EMBEDDING_PROVIDER=gemini")
 
     url = (
@@ -30,28 +32,43 @@ def _gemini_embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
     )
     headers = {
         "Content-Type": "application/json",
-        "x-goog-api-key": settings.gemini_api_key,
+        "x-goog-api-key": api_key,
     }
 
     vectors: list[list[float]] = []
-    with httpx.Client(timeout=30.0) as client:
-        for i in range(0, len(texts), 50):
-            batch = texts[i : i + 50]
+    with httpx.Client(timeout=60.0) as client:
+        for i in range(0, len(texts), 25):
+            batch = texts[i : i + 25]
             payload = {
                 "requests": [
                     {
                         "model": f"models/{settings.gemini_embedding_model}",
-                        "content": {"parts": [{"text": t}]},
+                        "content": {"parts": [{"text": t[:4000]}]},
                         "taskType": task_type,
                         "outputDimensionality": settings.embedding_dim,
                     }
                     for t in batch
                 ]
             }
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
+
+            resp = None
+            for attempt in range(4):
+                resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code == 200:
+                    break
+                if resp.status_code in (429, 500, 503) and attempt < 3:
+                    time.sleep(2 ** attempt)
+                    continue
+                raise RuntimeError(
+                    f"Gemini embedding HTTP {resp.status_code}: {resp.text[:300]}"
+                )
+
             for item in resp.json()["embeddings"]:
                 vectors.append(_l2_normalize(item["values"]))
+
+            if i + 25 < len(texts):
+                time.sleep(0.25)
+
     return vectors
 
 
@@ -87,7 +104,12 @@ def parse_and_embed_pdf(file_bytes: bytes) -> list[dict]:
     records = []
 
     for page_idx, page in enumerate(reader.pages, start=1):
-        raw_text = page.extract_text() or ""
+        raw_text = (
+            (page.extract_text() or "")
+            .replace("\x00", "")
+            .encode("utf-8", "ignore")
+            .decode("utf-8")
+        )
         for chunk in chunk_text(raw_text):
             records.append({"page_num": page_idx, "content": chunk})
 

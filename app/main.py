@@ -134,24 +134,31 @@ async def ingest_pdf(
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    file_bytes = await file.read()
-    records = await asyncio.to_thread(parse_and_embed_pdf, file_bytes)
-    if not records:
-        raise HTTPException(status_code=400, detail="No extractable text found in PDF.")
+    try:
+        file_bytes = await file.read()
+        records = await asyncio.to_thread(parse_and_embed_pdf, file_bytes)
+        if not records:
+            raise HTTPException(status_code=400, detail="No extractable text found in PDF.")
 
-    async with AsyncSessionLocal() as session:
-        chunks = [
-            DocumentChunk(
-                tenant_id=tenant_id,
-                doc_name=file.filename,
-                page_num=r["page_num"],
-                content=r["content"],
-                embedding=r["embedding"],
-            )
-            for r in records
-        ]
-        session.add_all(chunks)
-        await session.commit()
+        async with AsyncSessionLocal() as session:
+            chunks = [
+                DocumentChunk(
+                    tenant_id=tenant_id,
+                    doc_name=file.filename,
+                    page_num=r["page_num"],
+                    content=r["content"],
+                    embedding=r["embedding"],
+                )
+                for r in records
+            ]
+            session.add_all(chunks)
+            await session.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"{type(exc).__name__}: {exc}"
+        )
 
     return {
         "status": "ingested",
