@@ -188,26 +188,40 @@
 
     /* Dropzone */
     .upload-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
       border: 1px dashed var(--border-strong);
-      border-radius: 6px;
-      padding: 14px 12px;
+      border-radius: 8px;
+      padding: 20px 14px;
       text-align: center;
       background: var(--bg);
       cursor: pointer;
-      transition: border-color 0.15s;
+      transition: border-color 0.15s, background 0.15s;
     }
-    .upload-box:hover { border-color: var(--muted); }
+    .upload-box:hover,
+    .upload-box.dragover {
+      border-color: var(--text);
+      background: var(--surface-2);
+    }
     .upload-box input { display: none; }
-    .upload-title { font-size: 13px; color: var(--text); }
-    .upload-sub { font-size: 11px; color: var(--muted); margin-top: 2px; font-family: var(--mono); }
-
-    .upload-status {
-      font-family: var(--mono);
-      font-size: 11px;
-      margin-top: 8px;
+    .upload-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: center;
       color: var(--muted);
-      min-height: 16px;
+      margin-bottom: 2px;
     }
+    .upload-title { font-size: 13px; font-weight: 500; color: var(--text); }
+    .upload-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
 
     /* Document list */
     .doc-list {
@@ -470,8 +484,15 @@
         <div class="section-label"><span>Add Document</span></div>
         <label class="upload-box" id="dropzone">
           <input id="pdf-file" type="file" accept=".pdf" />
-          <div class="upload-title" id="upload-label">Click or drop a PDF here</div>
-          <div class="upload-sub">Chunks &amp; embeds into current namespace</div>
+          <div class="upload-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <div class="upload-title" id="upload-label">Click or drop a PDF</div>
+          <div class="upload-sub">PDF &middot; indexed into active namespace</div>
         </label>
         <div id="upload-status" class="upload-status"></div>
       </div>
@@ -631,14 +652,14 @@
     });
 
     const dropzone = document.getElementById("dropzone");
-    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.style.borderColor = "#f4f4f5"; });
-    dropzone.addEventListener("dragleave", () => { dropzone.style.borderColor = ""; });
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => { dropzone.classList.remove("dragover"); });
     dropzone.addEventListener("drop", (e) => {
       e.preventDefault();
-      dropzone.style.borderColor = "";
+      dropzone.classList.remove("dragover");
       if (e.dataTransfer.files.length) uploadPdfFile(e.dataTransfer.files[0]);
     });
-
+    
     document.getElementById("query-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = document.getElementById("question-input");
