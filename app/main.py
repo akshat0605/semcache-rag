@@ -211,59 +211,66 @@ async def query_rag(payload: QueryRequest, request: Request):
             status_code=429, detail="Rate limit exceeded. Try again in a minute."
         )
 
-    start = time.perf_counter()
-    query_vec = await asyncio.to_thread(_encode_query, payload.question)
+    try:
+        start = time.perf_counter()
+        query_vec = await asyncio.to_thread(_encode_query, payload.question)
 
-    cached = await semantic_cache_lookup(payload.tenant_id, query_vec)
-    if cached:
-        latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        await record_metrics(
-            is_hit=True, latency_ms=latency_ms, tokens_saved=cached["tokens_saved"]
+        cached = await semantic_cache_lookup(payload.tenant_id, query_vec)
+        if cached:
+            latency_ms = round((time.perf_counter() - start) * 1000, 2)
+            await record_metrics(
+                is_hit=True, latency_ms=latency_ms, tokens_saved=cached["tokens_saved"]
+            )
+            return {
+                "question": payload.question,
+                "cache_status": "SEMANTIC_HIT",
+                "matched_question": cached["matched_question"],
+                "similarity_score": cached["similarity_score"],
+                "latency_ms": latency_ms,
+                "tokens_saved": cached["tokens_saved"],
+                "answer": cached["answer"],
+                "citations": cached["citations"],
+            }
+
+        async with AsyncSessionLocal() as session:
+            chunks = await retrieve_chunks(
+                session=session,
+                question=payload.question,
+                tenant_id=payload.tenant_id,
+                top_k=payload.top_k,
+                mode="hybrid",
+            )
+
+        answer, tokens_used, llm_mode = await generate_answer(payload.question, chunks)
+        citations = [
+            {"doc_name": c["doc_name"], "page_num": c["page_num"], "score": c["score"]}
+            for c in chunks
+        ]
+
+        await semantic_cache_store(
+            tenant_id=payload.tenant_id,
+            question=payload.question,
+            query_vec=query_vec,
+            answer=answer,
+            citations=citations,
+            tokens_used=tokens_used,
         )
+
+        latency_ms = round((time.perf_counter() - start) * 1000, 2)
+        await record_metrics(is_hit=False, latency_ms=latency_ms)
+
         return {
             "question": payload.question,
-            "cache_status": "SEMANTIC_HIT",
-            "matched_question": cached["matched_question"],
-            "similarity_score": cached["similarity_score"],
+            "cache_status": "MISS",
+            "llm_mode": llm_mode,
             "latency_ms": latency_ms,
-            "tokens_saved": cached["tokens_saved"],
-            "answer": cached["answer"],
-            "citations": cached["citations"],
+            "tokens_used": tokens_used,
+            "answer": answer,
+            "citations": citations,
         }
-
-    async with AsyncSessionLocal() as session:
-        chunks = await retrieve_chunks(
-            session=session,
-            question=payload.question,
-            tenant_id=payload.tenant_id,
-            top_k=payload.top_k,
-            mode="hybrid",
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"{type(exc).__name__}: {exc}"
         )
-
-    answer, tokens_used, llm_mode = await generate_answer(payload.question, chunks)
-    citations = [
-        {"doc_name": c["doc_name"], "page_num": c["page_num"], "score": c["score"]}
-        for c in chunks
-    ]
-
-    await semantic_cache_store(
-        tenant_id=payload.tenant_id,
-        question=payload.question,
-        query_vec=query_vec,
-        answer=answer,
-        citations=citations,
-        tokens_used=tokens_used,
-    )
-
-    latency_ms = round((time.perf_counter() - start) * 1000, 2)
-    await record_metrics(is_hit=False, latency_ms=latency_ms)
-
-    return {
-        "question": payload.question,
-        "cache_status": "MISS",
-        "llm_mode": llm_mode,
-        "latency_ms": latency_ms,
-        "tokens_used": tokens_used,
-        "answer": answer,
-        "citations": citations,
-    }
