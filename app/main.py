@@ -24,15 +24,51 @@ from app.ingestion import parse_and_embed_pdf
 from app.llm import generate_answer
 from app.retrieval import _encode_query, retrieve_chunks
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+RETENTION_HOURS = 24
+_last_purge_ts: float = 0.0
+
+
+async def ensure_created_at_column():
+    table = DocumentChunk.__tablename__
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            text(
+                f"ALTER TABLE {table} "
+                "ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+            )
+        )
+        await session.commit()
+
+
+async def purge_expired_documents(force: bool = False) -> int:
+    global _last_purge_ts
+    now = time.time()
+    if not force and (now - _last_purge_ts) < 1800:
+        return 0
+    _last_purge_ts = now
+
+    table = DocumentChunk.__tablename__
+    async with AsyncSessionLocal() as session:
+        res = await session.execute(
+            text(
+                f"DELETE FROM {table} "
+                f"WHERE created_at < NOW() - INTERVAL '{RETENTION_HOURS} hours'"
+            )
+        )
+        await session.commit()
+        return res.rowcount or 0
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    await ensure_created_at_column()
+    await purge_expired_documents(force=True)
     await init_cache_index()
     yield
 
 
-app = FastAPI(title="SemCache-RAG", lifespan=lifespan)
+app = FastAPI(title="CiteFlow", lifespan=lifespan)
 STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -137,6 +173,7 @@ async def ingest_pdf(
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
     try:
+        await purge_expired_documents()
         file_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(file_bytes) > MAX_UPLOAD_BYTES:
             raise HTTPException(

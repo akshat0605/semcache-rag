@@ -28,7 +28,7 @@ async def generate_answer(question: str, chunks: list[dict]) -> tuple[str, int, 
     if not settings.gemini_api_key:
         top = chunks[0]
         answer = (
-            f"[Offline Extractive Mode — add GEMINI_API_KEY to .env for full AI synthesis]\n"
+            f"[Offline Extractive Mode - add GEMINI_API_KEY to .env for full AI synthesis]\n"
             f"From {top['doc_name']} (Page {top['page_num']}): {top['content']}"
         )
         return (answer, estimated_tokens, "extractive_fallback")
