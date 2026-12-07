@@ -7,6 +7,7 @@
   <style>
 
     .answer-body {
+      white-space: normal;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       font-size: 15px;
       line-height: 1.65;
@@ -918,7 +919,7 @@
           continue;
         }
         const hMatch = line.match(/^#{1,4}\s+(.+)/);
-        const ulMatch = line.match(/^[-*•]\s+(.+)/);
+        const ulMatch = rawLine.match(/^(\s*)[-*•]\s+(.+)/);
         const olMatch = line.match(/^\d+\.\s+(.+)/);
 
         if (hMatch) {
@@ -927,7 +928,8 @@
         } else if (ulMatch) {
           if (inOl) { html += "</ol>"; inOl = false; }
           if (!inUl) { html += "<ul>"; inUl = true; }
-          html += `<li>${formatInline(ulMatch[1])}</li>`;
+          const isSub = ulMatch[1].length >= 2;
+          html += `<li${isSub ? ' style="margin-left:18px;list-style-type:circle;"' : ""}>${formatInline(ulMatch[2])}</li>`;
         } else if (olMatch) {
           if (inUl) { html += "</ul>"; inUl = false; }
           if (!inOl) { html += "<ol>"; inOl = true; }
@@ -1240,7 +1242,7 @@
                 ${badgeHtml}
               </div>
               ${matchedHtml}
-              <div class="card-body">${escapeHtml(data.answer)}</div>
+              <div class="answer-body">${formatAnswer(data.answer)}</div>
               ${cites ? `<div class="citations">${cites}</div>` : ""}
             </div>
           `);
