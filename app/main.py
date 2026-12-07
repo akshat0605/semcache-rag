@@ -239,7 +239,6 @@ async def search_docs(payload: SearchRequest):
     }
 
 
-@app.post("/query")
 _MONTH_RE = r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"
 _WEEKDAY_RE = r"\b(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b"
 _NEGATION_RE = r"\b(?:not|no|never|without|except|exclude|don't|doesn't|didn't|won't|can't)\b"
