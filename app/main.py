@@ -302,14 +302,16 @@ async def query_rag(payload: QueryRequest, request: Request):
             for c in chunks
         ]
 
-        await semantic_cache_store(
-            tenant_id=payload.tenant_id,
-            question=payload.question,
-            query_vec=query_vec,
-            answer=answer,
-            citations=citations,
-            tokens_used=tokens_used,
-        )
+        low_ans = answer.lower()
+        if "does not contain" not in low_ans and "no relevant information" not in low_ans:
+            await semantic_cache_store(
+                tenant_id=payload.tenant_id,
+                question=payload.question,
+                query_vec=query_vec,
+                answer=answer,
+                citations=citations,
+                tokens_used=tokens_used,
+            )
 
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         await record_metrics(is_hit=False, latency_ms=latency_ms)

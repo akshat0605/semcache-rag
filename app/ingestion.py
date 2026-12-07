@@ -313,23 +313,45 @@ def _flush_table_stream(
     stream.clear()
 
 
+def _extract_non_table_text(
+    page, table_bboxes: list[tuple[float, float, float, float]]
+) -> str:
+    if not table_bboxes:
+        return _heal_text(page.extract_text() or "")
+
+    def _outside_tables(obj):
+        if obj.get("object_type") != "char":
+            return True
+        cx = (obj["x0"] + obj["x1"]) / 2
+        cy = (obj["top"] + obj["bottom"]) / 2
+        for x0, top, x1, bottom in table_bboxes:
+            if x0 <= cx <= x1 and top <= cy <= bottom:
+                return False
+        return True
+
+    return _heal_text(page.filter(_outside_tables).extract_text() or "")
+
+
 def parse_and_embed_pdf(file_bytes: bytes) -> list[dict]:
     records: list[dict] = []
     active_header: list[str] | None = None
     table_stream: list[tuple[int, list[str], list[str] | None]] = []
+    num_pages = 0
 
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+        num_pages = len(pdf.pages)
         for page_idx, page in enumerate(pdf.pages, start=1):
-            tables = page.extract_tables() or []
-            page_had_table = False
+            found_tables = page.find_tables() or []
+            real_table_bboxes: list[tuple[float, float, float, float]] = []
 
-            for table in tables:
+            for tbl in found_tables:
+                raw_table = tbl.extract() or []
                 cleaned_rows = [
                     [_heal_text(c) for c in row]
-                    for row in table
+                    for row in raw_table
                     if row and any(c and c.strip() for c in row)
                 ]
-                if not cleaned_rows:
+                if len(cleaned_rows) < 2:
                     continue
 
                 num_cols = max(len(r) for r in cleaned_rows)
@@ -337,14 +359,15 @@ def parse_and_embed_pdf(file_bytes: bytes) -> list[dict]:
                     c for c in range(num_cols)
                     if any(c < len(r) and r[c] for r in cleaned_rows)
                 ]
-                if not non_empty_cols:
+                # Skip 1-column slide frames or callout boxes so prose parser handles them
+                if len(non_empty_cols) < 2:
                     continue
 
                 cleaned_rows = [
                     [r[c] if c < len(r) else "" for c in non_empty_cols]
                     for r in cleaned_rows
                 ]
-                page_had_table = True
+                real_table_bboxes.append(tbl.bbox)
 
                 if _looks_like_header(cleaned_rows[0]):
                     active_header = cleaned_rows[0]
@@ -355,16 +378,24 @@ def parse_and_embed_pdf(file_bytes: bytes) -> list[dict]:
                 for row in data_rows:
                     table_stream.append((page_idx, row, active_header))
 
-            if not page_had_table:
+            non_table_text = _extract_non_table_text(page, real_table_bboxes)
+            if not real_table_bboxes:
                 _flush_table_stream(table_stream, records)
-                raw_text = _heal_text(page.extract_text() or "")
-                for chunk in chunk_text(raw_text):
+                for chunk in chunk_text(non_table_text):
+                    records.append({"page_num": page_idx, "content": chunk})
+            elif len(non_table_text.split()) >= 15:
+                for chunk in chunk_text(non_table_text):
                     records.append({"page_num": page_idx, "content": chunk})
 
     _flush_table_stream(table_stream, records)
 
-    if not records:
-        records = _gemini_ocr_pdf(file_bytes)
+    total_words = sum(len(r["content"].split()) for r in records)
+    if not records or (num_pages > 0 and total_words < num_pages * 15):
+        ocr_records = _gemini_ocr_pdf(file_bytes)
+        ocr_words = sum(len(r["content"].split()) for r in ocr_records)
+        if ocr_words > total_words:
+            records = ocr_records
+
     if not records:
         return []
 

@@ -9,9 +9,14 @@ def _build_prompt(question: str, chunks: list[dict]) -> str:
         f"[{c['doc_name']} | Page {c['page_num']}]\n{c['content']}" for c in chunks
     )
     return (
-        "Answer the user's question using ONLY the context below. "
-        "Be concise, include exact numbers/rules, and cite page numbers like [Page X]. "
-        "If the context does not contain the answer, say so.\n\n"
+        "You are a precise document assistant. Answer the user's question using ONLY the provided context excerpts.\n"
+        "Rules:\n"
+        "- Match equivalent phrasing, synonyms, and abbreviations (for example, '1st oct' matches '1st October', and 'location' matches 'situated between' or 'boundaries').\n"
+        "- Combine facts across multiple excerpts when needed.\n"
+        "- Include exact codes, numbers, timings, and group details, using clean bullet points for schedules or multi-part answers.\n"
+        "- Cite page numbers inline like [Page X].\n"
+        "- If the excerpts only partially answer the question, share the relevant details found and state what is missing.\n"
+        "- Only say the document does not contain the answer if none of the excerpts contain relevant information.\n\n"
         f"CONTEXT:\n{context}\n\n"
         f"QUESTION: {question}\nANSWER:"
     )
@@ -25,7 +30,8 @@ async def generate_answer(question: str, chunks: list[dict]) -> tuple[str, int, 
     prompt = _build_prompt(question, chunks)
     estimated_tokens = max(50, len(prompt) // 4 + 80)
 
-    if not settings.gemini_api_key:
+    api_key = settings.gemini_api_key.strip()
+    if not api_key:
         top = chunks[0]
         answer = (
             f"[Offline Extractive Mode - add GEMINI_API_KEY to .env for full AI synthesis]\n"
@@ -39,14 +45,14 @@ async def generate_answer(question: str, chunks: list[dict]) -> tuple[str, int, 
     )
     headers = {
         "Content-Type": "application/json",
-        "x-goog-api-key": settings.gemini_api_key,
+        "x-goog-api-key": api_key,
     }
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 400},
+        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 800},
     }
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=35.0) as client:
         for attempt in range(3):
             resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code == 200:
@@ -65,7 +71,7 @@ async def generate_answer(question: str, chunks: list[dict]) -> tuple[str, int, 
                 return (text, int(tokens), settings.gemini_model)
 
             if resp.status_code in (429, 500, 503) and attempt < 2:
-                await asyncio.sleep(0.5 * (2**attempt))
+                await asyncio.sleep(2.0 * (2**attempt))
                 continue
 
             resp.raise_for_status()
