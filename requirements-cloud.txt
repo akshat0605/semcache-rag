@@ -10,3 +10,4 @@ rank-bm25
 pypdf
 httpx
 numpy
+pdfplumber>=0.11.0

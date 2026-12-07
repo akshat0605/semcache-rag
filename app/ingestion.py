@@ -1,9 +1,10 @@
 import io
+import re
 import time
 import httpx
 import numpy as np
-from pypdf import PdfReader
-
+import pdfplumber
+import base64
 from app.config import settings
 
 BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
@@ -86,6 +87,71 @@ def embed_query(question: str) -> list[float]:
     ).tolist()
 
 
+def _heal_text(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = (
+        text.replace("\x00", "")
+        .encode("utf-8", "ignore")
+        .decode("utf-8")
+    )
+    # Rejoin hyphenated line breaks and wrapped month/weekday names
+    cleaned = re.sub(r"-\s*\n\s*", "-", cleaned)
+    cleaned = re.sub(
+        r"\b(Janu|Febru|Sept|Septemb|Octo|Octob|Nov|Novemb|Dec|Decemb)\s+(ary|ember|ber|er)\b",
+        r"\1\2",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\b(MONDA|TUESDA|WEDNES|THURSD|FRIDA|SATURD|SUNDA)\s+(DAY|AY|Y)\b",
+        r"\1\2",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _looks_like_header(row: list[str]) -> bool:
+    if not row or not any(row):
+        return False
+    first = row[0].lower()
+    if re.match(r"^\d{1,2}(st|nd|rd|th)?\b", first):
+        return False
+    joined = " ".join(row).lower()
+    header_hints = ("day", "date", "time", "am", "pm", "subject", "item", "particulars", "metric")
+    return any(h in joined for h in header_hints)
+
+
+def _is_date_continuation(cell: str) -> bool:
+    return bool(
+        re.match(
+            r"^(er\b|ber\b|ary\b|\d{4}\b|monday|tuesday|wednesday|thursday|friday|saturday|sunday|monda|tuesda|wednes|thursd|frida|saturd|sunda|day\b|ay\b|y\b)",
+            cell.strip(),
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _merge_continuation_rows(rows: list[list[str]]) -> list[list[str]]:
+    merged: list[list[str]] = []
+    for row in rows:
+        if not any(row):
+            continue
+        first = row[0].strip() if row else ""
+        if merged and (not first or _is_date_continuation(first)):
+            prev = merged[-1]
+            width = max(len(prev), len(row))
+            while len(prev) < width:
+                prev.append("")
+            for idx, val in enumerate(row):
+                if val:
+                    prev[idx] = _heal_text(f"{prev[idx]} {val}".strip())
+        else:
+            merged.append(list(row))
+    return merged
+
+
 def chunk_text(text: str, chunk_size: int = 180, overlap: int = 35) -> list[str]:
     words = text.split()
     chunks = []
@@ -98,21 +164,128 @@ def chunk_text(text: str, chunk_size: int = 180, overlap: int = 35) -> list[str]
             break
     return chunks
 
+def _gemini_ocr_pdf(file_bytes: bytes) -> list[dict]:
+    api_key = settings.gemini_api_key.strip()
+    if not api_key:
+        return []
+
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "inline_data": {
+                            "mime_type": "application/pdf",
+                            "data": base64.b64encode(file_bytes).decode("ascii"),
+                        }
+                    },
+                    {
+                        "text": (
+                            "Extract all readable text from every page of this PDF accurately. "
+                            "Preserve tables as clean 'Column: Value | Column: Value' rows with dates intact. "
+                            "Mark the start of each page strictly as '=== PAGE N ==='."
+                        )
+                    },
+                ]
+            }
+        ]
+    }
+
+    with httpx.Client(timeout=120.0) as client:
+        resp = client.post(url, headers=headers, json=payload)
+        if resp.status_code != 200:
+            raise RuntimeError(f"Gemini PDF OCR HTTP {resp.status_code}: {resp.text[:300]}")
+
+    candidates = resp.json().get("candidates") or []
+    parts = (candidates[0].get("content", {}).get("parts") or []) if candidates else []
+    full_text = "\n".join(p.get("text", "") for p in parts).strip()
+    if not full_text:
+        return []
+
+    records: list[dict] = []
+    page_blocks = re.split(r"===\s*PAGE\s+(\d+)\s*===", full_text, flags=re.IGNORECASE)
+
+    if len(page_blocks) >= 3:
+        for i in range(1, len(page_blocks), 2):
+            page_num = int(page_blocks[i])
+            body = _heal_text(page_blocks[i + 1])
+            for chunk in chunk_text(body):
+                records.append({"page_num": page_num, "content": chunk})
+    else:
+        for chunk in chunk_text(_heal_text(full_text)):
+            records.append({"page_num": 1, "content": chunk})
+
+    return records
+
 
 def parse_and_embed_pdf(file_bytes: bytes) -> list[dict]:
-    reader = PdfReader(io.BytesIO(file_bytes))
-    records = []
+    records: list[dict] = []
+    active_header: list[str] | None = None
 
-    for page_idx, page in enumerate(reader.pages, start=1):
-        raw_text = (
-            (page.extract_text() or "")
-            .replace("\x00", "")
-            .encode("utf-8", "ignore")
-            .decode("utf-8")
-        )
-        for chunk in chunk_text(raw_text):
-            records.append({"page_num": page_idx, "content": chunk})
+    with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+        for page_idx, page in enumerate(pdf.pages, start=1):
+            tables = page.extract_tables() or []
+            page_had_table = False
 
+            for table in tables:
+                cleaned_rows = [
+                    [_heal_text(c) for c in row]
+                    for row in table
+                    if row and any(c and c.strip() for c in row)
+                ]
+                if not cleaned_rows:
+                    continue
+
+                page_had_table = True
+
+                if _looks_like_header(cleaned_rows[0]):
+                    active_header = cleaned_rows[0]
+                    data_rows = cleaned_rows[1:]
+                elif active_header is None:
+                    active_header = cleaned_rows[0]
+                    data_rows = cleaned_rows[1:]
+                else:
+                    data_rows = cleaned_rows
+
+                for row in _merge_continuation_rows(data_rows):
+                    parts = []
+                    for idx, cell in enumerate(row):
+                        if not cell:
+                            continue
+                        col_label = (
+                            active_header[idx]
+                            if (active_header and idx < len(active_header) and active_header[idx])
+                            else f"Column {idx + 1}"
+                        )
+                        parts.append(f"{col_label}: {cell}")
+
+                    row_text = " | ".join(parts).strip()
+                    if not row_text:
+                        continue
+
+                    if len(row_text.split()) <= 260:
+                        records.append({"page_num": page_idx, "content": row_text})
+                    else:
+                        row_prefix = f"{parts[0]} | " if parts else ""
+                        for sub in chunk_text(row_text, chunk_size=220, overlap=30):
+                            content = sub if sub.startswith(row_prefix[:20]) else f"{row_prefix}{sub}"
+                            records.append({"page_num": page_idx, "content": content})
+
+            if not page_had_table:
+                raw_text = _heal_text(page.extract_text() or "")
+                for chunk in chunk_text(raw_text):
+                    records.append({"page_num": page_idx, "content": chunk})
+
+    if not records:
+        records = _gemini_ocr_pdf(file_bytes)
     if not records:
         return []
 

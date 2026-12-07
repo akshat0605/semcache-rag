@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import time
 from typing import Literal
-
+import re
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -240,6 +240,25 @@ async def search_docs(payload: SearchRequest):
 
 
 @app.post("/query")
+_MONTH_RE = r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"
+_WEEKDAY_RE = r"\b(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b"
+_NEGATION_RE = r"\b(?:not|no|never|without|except|exclude|don't|doesn't|didn't|won't|can't)\b"
+
+
+def _extract_guard_tokens(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
+    low = text.lower()
+    numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", re.sub(r"(\d+)(?:st|nd|rd|th)\b", r"\1", low)))
+    months = {m[:3] for m in re.findall(_MONTH_RE, low)}
+    weekdays = {w[:3] for w in re.findall(_WEEKDAY_RE, low)}
+    negations = set(re.findall(_NEGATION_RE, low))
+    return numbers, months, weekdays, negations
+
+
+def _cache_entities_match(question: str, matched_question: str) -> bool:
+    return _extract_guard_tokens(question) == _extract_guard_tokens(matched_question)
+
+
+@app.post("/query")
 async def query_rag(payload: QueryRequest, request: Request):
     client_ip = request.client.host if request.client else "unknown"
     allowed = await check_rate_limit(client_ip)
@@ -253,7 +272,7 @@ async def query_rag(payload: QueryRequest, request: Request):
         query_vec = await asyncio.to_thread(_encode_query, payload.question)
 
         cached = await semantic_cache_lookup(payload.tenant_id, query_vec)
-        if cached:
+        if cached and _cache_entities_match(payload.question, cached.get("matched_question", "")):
             latency_ms = round((time.perf_counter() - start) * 1000, 2)
             await record_metrics(
                 is_hit=True, latency_ms=latency_ms, tokens_saved=cached["tokens_saved"]
