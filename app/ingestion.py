@@ -1,10 +1,11 @@
+import base64
 import io
 import re
 import time
 import httpx
 import numpy as np
 import pdfplumber
-import base64
+
 from app.config import settings
 
 BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
@@ -22,6 +23,19 @@ def _l2_normalize(vec: list[float]) -> list[float]:
     return (arr / norm).tolist() if norm > 0 else arr.tolist()
 
 
+def _parse_retry_seconds(resp: httpx.Response, attempt: int) -> float:
+    retry_after = resp.headers.get("retry-after")
+    if retry_after:
+        try:
+            return min(float(retry_after) + 1.0, 65.0)
+        except ValueError:
+            pass
+    match = re.search(r"retry in (\d+(?:\.\d+)?)s", resp.text, flags=re.IGNORECASE)
+    if match:
+        return min(float(match.group(1)) + 1.0, 65.0)
+    return min(float(15 * (attempt + 1)), 65.0)
+
+
 def _gemini_embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
     api_key = settings.gemini_api_key.strip()
     if not api_key:
@@ -37,9 +51,10 @@ def _gemini_embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
     }
 
     vectors: list[list[float]] = []
-    with httpx.Client(timeout=60.0) as client:
-        for i in range(0, len(texts), 25):
-            batch = texts[i : i + 25]
+    batch_size = 20
+    with httpx.Client(timeout=90.0) as client:
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i : i + batch_size]
             payload = {
                 "requests": [
                     {
@@ -57,18 +72,27 @@ def _gemini_embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
                 resp = client.post(url, headers=headers, json=payload)
                 if resp.status_code == 200:
                     break
-                if resp.status_code in (429, 500, 503) and attempt < 3:
+                if resp.status_code == 429:
+                    if "PerDay" in resp.text or "Daily" in resp.text:
+                        raise RuntimeError(
+                            "Gemini daily embedding quota reached (free tier). "
+                            "Try again after reset or use a fresh API key."
+                        )
+                    if attempt < 3:
+                        time.sleep(_parse_retry_seconds(resp, attempt))
+                        continue
+                if resp.status_code in (500, 503) and attempt < 3:
                     time.sleep(2 ** attempt)
                     continue
                 raise RuntimeError(
-                    f"Gemini embedding HTTP {resp.status_code}: {resp.text[:300]}"
+                    f"Gemini embedding HTTP {resp.status_code}: {resp.text[:800]}"
                 )
 
             for item in resp.json()["embeddings"]:
                 vectors.append(_l2_normalize(item["values"]))
 
-            if i + 25 < len(texts):
-                time.sleep(0.25)
+            if i + batch_size < len(texts):
+                time.sleep(1.0)
 
     return vectors
 
@@ -95,7 +119,6 @@ def _heal_text(text: str) -> str:
         .encode("utf-8", "ignore")
         .decode("utf-8")
     )
-    # Rejoin hyphenated line breaks and wrapped month/weekday names
     cleaned = re.sub(r"-\s*\n\s*", "-", cleaned)
     cleaned = re.sub(
         r"\b(Janu|Febru|Sept|Septemb|Octo|Octob|Nov|Novemb|Dec|Decemb)\s+(ary|ember|ber|er)\b",
@@ -133,26 +156,35 @@ def _is_date_continuation(cell: str) -> bool:
     )
 
 
-def _merge_continuation_rows(rows: list[list[str]]) -> list[list[str]]:
-    merged: list[list[str]] = []
-    for row in rows:
+def _merge_stream_rows(
+    stream: list[tuple[int, list[str], list[str] | None]]
+) -> list[tuple[int, list[str], list[str] | None]]:
+    merged: list[tuple[int, list[str], list[str] | None]] = []
+    for page_idx, row, header in stream:
         if not any(row):
             continue
         first = row[0].strip() if row else ""
+        can_merge = False
         if merged and (not first or _is_date_continuation(first)):
-            prev = merged[-1]
-            width = max(len(prev), len(row))
-            while len(prev) < width:
-                prev.append("")
+            prev_words = len(" ".join(merged[-1][1]).split())
+            if prev_words < 320:
+                can_merge = True
+
+        if can_merge:
+            prev_page, prev_row, prev_header = merged[-1]
+            width = max(len(prev_row), len(row))
+            while len(prev_row) < width:
+                prev_row.append("")
             for idx, val in enumerate(row):
                 if val:
-                    prev[idx] = _heal_text(f"{prev[idx]} {val}".strip())
+                    prev_row[idx] = _heal_text(f"{prev_row[idx]} {val}".strip())
+            merged[-1] = (prev_page, prev_row, prev_header)
         else:
-            merged.append(list(row))
+            merged.append((page_idx, list(row), header))
     return merged
 
 
-def chunk_text(text: str, chunk_size: int = 180, overlap: int = 35) -> list[str]:
+def chunk_text(text: str, chunk_size: int = 450, overlap: int = 50) -> list[str]:
     words = text.split()
     chunks = []
     step = max(1, chunk_size - overlap)
@@ -163,6 +195,7 @@ def chunk_text(text: str, chunk_size: int = 180, overlap: int = 35) -> list[str]
         if i + chunk_size >= len(words):
             break
     return chunks
+
 
 def _gemini_ocr_pdf(file_bytes: bytes) -> list[dict]:
     api_key = settings.gemini_api_key.strip()
@@ -226,9 +259,64 @@ def _gemini_ocr_pdf(file_bytes: bytes) -> list[dict]:
     return records
 
 
+def _flush_table_stream(
+    stream: list[tuple[int, list[str], list[str] | None]],
+    records: list[dict],
+) -> None:
+    if not stream:
+        return
+
+    buffer: list[str] = []
+    buffer_words = 0
+    buffer_page = stream[0][0]
+
+    def flush_buf():
+        nonlocal buffer, buffer_words
+        if buffer:
+            records.append({"page_num": buffer_page, "content": "\n".join(buffer)})
+            buffer = []
+            buffer_words = 0
+
+    for page_idx, row, header in _merge_stream_rows(stream):
+        use_header = bool(header and len(header) == len(row))
+        parts = []
+        for idx, cell in enumerate(row):
+            if not cell:
+                continue
+            if use_header and header[idx]:
+                parts.append(f"{header[idx]}: {cell}")
+            else:
+                parts.append(cell)
+
+        row_text = " | ".join(parts).strip()
+        if not row_text:
+            continue
+
+        row_words = len(row_text.split())
+        if row_words > 480:
+            flush_buf()
+            row_prefix = f"{parts[0]} | " if parts else ""
+            for sub in chunk_text(row_text, chunk_size=420, overlap=40):
+                content = sub if sub.startswith(row_prefix[:20]) else f"{row_prefix}{sub}"
+                records.append({"page_num": page_idx, "content": content})
+            continue
+
+        if buffer and (buffer_words + row_words) > 450:
+            flush_buf()
+
+        if not buffer:
+            buffer_page = page_idx
+        buffer.append(row_text)
+        buffer_words += row_words
+
+    flush_buf()
+    stream.clear()
+
+
 def parse_and_embed_pdf(file_bytes: bytes) -> list[dict]:
     records: list[dict] = []
     active_header: list[str] | None = None
+    table_stream: list[tuple[int, list[str], list[str] | None]] = []
 
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
         for page_idx, page in enumerate(pdf.pages, start=1):
@@ -244,45 +332,36 @@ def parse_and_embed_pdf(file_bytes: bytes) -> list[dict]:
                 if not cleaned_rows:
                     continue
 
+                num_cols = max(len(r) for r in cleaned_rows)
+                non_empty_cols = [
+                    c for c in range(num_cols)
+                    if any(c < len(r) and r[c] for r in cleaned_rows)
+                ]
+                if not non_empty_cols:
+                    continue
+
+                cleaned_rows = [
+                    [r[c] if c < len(r) else "" for c in non_empty_cols]
+                    for r in cleaned_rows
+                ]
                 page_had_table = True
 
                 if _looks_like_header(cleaned_rows[0]):
                     active_header = cleaned_rows[0]
                     data_rows = cleaned_rows[1:]
-                elif active_header is None:
-                    active_header = cleaned_rows[0]
-                    data_rows = cleaned_rows[1:]
                 else:
                     data_rows = cleaned_rows
 
-                for row in _merge_continuation_rows(data_rows):
-                    parts = []
-                    for idx, cell in enumerate(row):
-                        if not cell:
-                            continue
-                        col_label = (
-                            active_header[idx]
-                            if (active_header and idx < len(active_header) and active_header[idx])
-                            else f"Column {idx + 1}"
-                        )
-                        parts.append(f"{col_label}: {cell}")
-
-                    row_text = " | ".join(parts).strip()
-                    if not row_text:
-                        continue
-
-                    if len(row_text.split()) <= 260:
-                        records.append({"page_num": page_idx, "content": row_text})
-                    else:
-                        row_prefix = f"{parts[0]} | " if parts else ""
-                        for sub in chunk_text(row_text, chunk_size=220, overlap=30):
-                            content = sub if sub.startswith(row_prefix[:20]) else f"{row_prefix}{sub}"
-                            records.append({"page_num": page_idx, "content": content})
+                for row in data_rows:
+                    table_stream.append((page_idx, row, active_header))
 
             if not page_had_table:
+                _flush_table_stream(table_stream, records)
                 raw_text = _heal_text(page.extract_text() or "")
                 for chunk in chunk_text(raw_text):
                     records.append({"page_num": page_idx, "content": chunk})
+
+    _flush_table_stream(table_stream, records)
 
     if not records:
         records = _gemini_ocr_pdf(file_bytes)
