@@ -5,6 +5,68 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>StudyMyPDF: Ask Your PDFs</title>
   <style>
+
+    .answer-body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      color: #e4e4e7;
+      letter-spacing: 0.01em;
+    }
+
+    .answer-body p {
+      margin: 0 0 10px 0;
+    }
+
+    .answer-body p:last-child,
+    .answer-body ul:last-child,
+    .answer-body ol:last-child {
+      margin-bottom: 0;
+    }
+
+    .answer-body h4 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #ffffff;
+      margin: 14px 0 6px 0;
+    }
+
+    .answer-body ul,
+    .answer-body ol {
+      margin: 6px 0 12px 0;
+      padding-left: 20px;
+    }
+
+    .answer-body li {
+      margin-bottom: 6px;
+    }
+
+    .answer-body strong {
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .inline-cite {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 500;
+      color: #a1a1aa;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 4px;
+      padding: 1px 5px;
+      margin-left: 3px;
+      vertical-align: middle;
+    }
+
+    .inline-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
     :root {
       --bg: #09090b;
       --surface: #111114;
@@ -825,6 +887,60 @@
   </div>
 
   <script>
+
+    function formatAnswer(raw) {
+      const esc = (s) =>
+        s.replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+      const formatInline = (line) =>
+        esc(line)
+          .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+          .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
+          .replace(/\[Page\s+([^\]]+)\]/gi, '<span class="inline-cite">p. $1</span>');
+
+      const lines = (raw || "").split(/\r?\n/);
+      let html = "";
+      let inUl = false;
+      let inOl = false;
+
+      const closeLists = () => {
+        if (inUl) { html += "</ul>"; inUl = false; }
+        if (inOl) { html += "</ol>"; inOl = false; }
+      };
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          closeLists();
+          continue;
+        }
+        const hMatch = line.match(/^#{1,4}\s+(.+)/);
+        const ulMatch = line.match(/^[-*•]\s+(.+)/);
+        const olMatch = line.match(/^\d+\.\s+(.+)/);
+
+        if (hMatch) {
+          closeLists();
+          html += `<h4>${formatInline(hMatch[1])}</h4>`;
+        } else if (ulMatch) {
+          if (inOl) { html += "</ol>"; inOl = false; }
+          if (!inUl) { html += "<ul>"; inUl = true; }
+          html += `<li>${formatInline(ulMatch[1])}</li>`;
+        } else if (olMatch) {
+          if (inUl) { html += "</ul>"; inUl = false; }
+          if (!inOl) { html += "<ol>"; inOl = true; }
+          html += `<li>${formatInline(olMatch[1])}</li>`;
+        } else {
+          closeLists();
+          html += `<p>${formatInline(line)}</p>`;
+        }
+      }
+      closeLists();
+      return html;
+    }
+    
     // Private per-tab session ID (isolated from all other users & new tabs)
     function getOrCreateSessionId() {
       let id = sessionStorage.getItem("semcache_session_id");

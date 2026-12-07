@@ -9,13 +9,13 @@ def _build_prompt(question: str, chunks: list[dict]) -> str:
         f"[{c['doc_name']} | Page {c['page_num']}]\n{c['content']}" for c in chunks
     )
     return (
-        "You are a precise document assistant. Answer the user's question using ONLY the provided context excerpts.\n"
-        "Rules:\n"
-        "- Match equivalent phrasing, synonyms, and abbreviations (for example, '1st oct' matches '1st October', and 'location' matches 'situated between' or 'boundaries').\n"
-        "- Combine facts across multiple excerpts when needed.\n"
-        "- Include exact codes, numbers, timings, and group details, using clean bullet points for schedules or multi-part answers.\n"
+        "You are a clear, helpful document assistant. Answer the user's question using ONLY the provided context excerpts.\n"
+        "Formatting & Accuracy Rules:\n"
+        "- Write in clean, natural, easy-to-scan English. Do not dump raw table formatting or pipe separators.\n"
+        "- Use Markdown: bold key times, headings, or labels (like **8:00 AM - 9:00 AM:**) and use bullet points for schedules, lists, or multi-part answers.\n"
+        "- Lead with the readable subject or topic name, and put course/reference codes in parentheses at the end (e.g. **Anatomy Lecture:** Coronary arteries (AN22.3)).\n"
+        "- Match equivalent phrasing, synonyms, and abbreviations (for example, '1st oct' matches '1st October', and 'location' matches 'situated between').\n"
         "- Cite page numbers inline like [Page X].\n"
-        "- If the excerpts only partially answer the question, share the relevant details found and state what is missing.\n"
         "- Only say the document does not contain the answer if none of the excerpts contain relevant information.\n\n"
         f"CONTEXT:\n{context}\n\n"
         f"QUESTION: {question}\nANSWER:"
